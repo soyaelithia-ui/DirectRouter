@@ -15,10 +15,10 @@ val keystoreProperties = Properties().apply {
 
 fun signingValue(vararg envNames: String, propName: String): String? {
     for (envName in envNames) {
-        val value = System.getenv(envName)?.trim()
+        val value = System.getenv(envName)
         if (!value.isNullOrEmpty()) return value
     }
-    return keystoreProperties.getProperty(propName)?.trim()?.takeIf { it.isNotEmpty() }
+    return keystoreProperties.getProperty(propName)?.takeIf { it.isNotEmpty() }
 }
 
 val releaseStorePath = signingValue("DIRECTROUTER_KEYSTORE_PATH", "KEYSTORE_PATH", "KEYSTORE_FILE", propName = "storeFile")
