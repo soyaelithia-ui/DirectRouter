@@ -45,7 +45,6 @@ reviews:
     enabled: true
     min_blocking_severity: major
     max_merge_risk: low
-    max_security_risk: low
     approve_on_skipped_review: false
     allow_author_approval: false
   slop_detection:
@@ -76,8 +75,6 @@ reviews:
   - '!**/*.svg'
   - '!**/*.ttf'
   - '!**/*.otf'
-  - '!gradle/**'
-  - '!gradlew*'
   path_instructions:
   - path: app/src/main/java/**/*.kt
     instructions: Revisa el ciclo de vida de Wi-Fi Direct, manejo de permisos en Android 12+, timeouts y limpieza de conexiones.
@@ -105,8 +102,8 @@ reviews:
         o referencia a ~/Projects. Usa rutas relativas al repositorio o variables de entorno con valor por defecto seguro.
         No cambies la lógica de audio.
     - name: tests de casos límite de audio
-      instructions: Para cada función cambiada en internal/audio o internal/library, añade un test focalizado con entrada
-        vacía, frame incompleto y archivo corrupto, usando el estilo de tests existente.
+      instructions: Para cada función cambiada en app/src/main/java/**, añade un test focalizado de proxy, permisos y
+        reconexión con entrada vacía y red con error, usando el estilo de tests existente.
     - name: documentar en español
       instructions: Para cada función o tipo público modificado, añade o actualiza un docstring breve en español que explique
         qué hace, qué devuelve y qué errores puede producir. No documentes código obvio y no cambies la lógica.
