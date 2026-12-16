@@ -741,10 +741,17 @@ private fun ProbeResultBanner(probeState: ConnectionProbeState) {
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = tr(
-                            "Proxy alcanzable (${probeState.latencyMs} ms)",
-                            "Proxy reachable (${probeState.latencyMs} ms)",
-                        ),
+                        text = if (probeState.hostIp != null) {
+                            tr(
+                                "Proxy alcanzable en ${probeState.hostIp} (${probeState.latencyMs} ms). Endpoint guardado.",
+                                "Proxy reachable at ${probeState.hostIp} (${probeState.latencyMs} ms). Endpoint saved.",
+                            )
+                        } else {
+                            tr(
+                                "Proxy alcanzable (${probeState.latencyMs} ms)",
+                                "Proxy reachable (${probeState.latencyMs} ms)",
+                            )
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = RouterStatusColors.ActiveEmerald,
                         fontWeight = FontWeight.SemiBold,
