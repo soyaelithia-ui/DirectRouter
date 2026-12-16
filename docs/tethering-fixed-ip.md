@@ -67,7 +67,7 @@ Sin root, ninguna de estas rutas está disponible: la app sólo puede **leer** l
 ### Mitigación implementada: dejar de necesitar una IP fija
 
 Como la IP del host es impredecible pero **siempre es el gateway de la red del cliente**,
-`RouterEndpointDiscovery` (nuevo) resuelve el endpoint en el momento de conectar:
+`RouterEndpointDiscovery` resuelve el endpoint en el momento de conectar:
 
 1. Si `LinkProperties` del cliente expone la ruta por defecto, usa ese gateway.
 2. Si no (típico en Wi-Fi Direct y en algunos OEM), deriva el `.1` de la propia IP y el prefijo
@@ -110,44 +110,42 @@ Matices que no conviene vender de más:
 
 ---
 
-## 2 bis. Qué se implementó para velocidad y ofuscación
+## 3. Optimizaciones de rendimiento, estabilidad y privacidad
 
-Sin root no se puede cambiar cómo marca el operador el NAT del móvil, pero sí se puede quitar
-el sobrecoste que pone la propia app. Lo implementado:
+Sin root no es posible modificar cómo el kernel o el operador gestionan el NAT móvil, pero sí optimizar el comportamiento propio del proxy y evitar fugas innecesarias:
 
-**Velocidad**
+**Rendimiento**
 
 - **Buffers de socket dimensionados antes del `connect()`** (`ProxySocketTuning`, 256 KB por
   sentido). El valor por defecto de Android (~64 KB) limita un solo flujo TCP a
   `64 KB / RTT`: en un enlace móvil de 50 ms son ~10 Mbit/s aunque la radio dé mucho más, y en un
   relay se paga dos veces (cliente↔proxy y proxy↔origen). Se aplica tanto al socket aceptado como
-  al saliente, y todos los `set*` son best-effort para que una ROM restrictiva no rompa nada.
-- **`TCP_NODELAY` + keep-alive** en ambos extremos, así el tráfico interactivo no espera al
-  algoritmo de Nagle.
+  al saliente, y la configuración es *best-effort* para mantener compatibilidad con ROMs restrictivas.
+- **`TCP_NODELAY` + keep-alive** en ambos extremos, evitando retrasos del algoritmo de Nagle en
+  tráfico interactivo.
 
 **Estabilidad**
 
-- **Rebind automático del proxy** cuando Android rota la subred del hotspot con el tethering
-  todavía arriba (`HostRouterService.rebindProxyTo`). Antes el proxy se quedaba escuchando en la
-  dirección vieja y los clientes dejaban de conectar sin ningún aviso; ahora el `AUTO_LOCAL`
-  abre el listener nuevo en el mismo puerto y sólo después cierra el viejo, conservando el
-  contador de tráfico y el estado. Si el puerto no se puede tomar en la dirección nueva, se
-  mantiene el listener anterior en vez de dejar al usuario sin servicio.
+- **Reenlace automático del proxy** cuando Android rota la subred del hotspot con el tethering
+  activo (`HostRouterService.rebindProxyTo`). En modo `AUTO_LOCAL`, el servicio abre el nuevo
+  listener en el mismo puerto y sólo después cierra el anterior, conservando el contador de tráfico
+  y el estado. Si el puerto no puede tomarse en la nueva dirección, se mantiene el listener anterior
+  para no interrumpir el servicio.
 
-**Ofuscación (lo que sí está en nuestra mano)**
+**Privacidad en cabeceras y origen de tráfico**
 
-- **Se eliminan las cabeceras de identidad del cliente** al reenviar HTTP:
+- **Eliminación de cabeceras de identidad del cliente** al reenviar HTTP:
   `X-Forwarded-For`, `X-Real-IP`, `Via`, `Forwarded`, `Client-IP`, `True-Client-IP`,
-  `CF-Connecting-IP`. Un cliente no debe poder estampar su propia IP ni su cadena de proxies en
-  peticiones que salen por el router: eso lo delataría igual que si hubiese ido directo.
+  `CF-Connecting-IP`. Esto evita exponer la IP privada del cliente o cadenas de proxy en
+  peticiones salientes.
 - Con el Cliente VPN o el proxy, el paquete lo origina un socket del propio proceso DirectRouter,
-  así que **el TTL de salida es el del teléfono** y no se arrastra el del cliente. Esa es la
-  diferencia observable frente al reenvío por kernel del tethering.
-- Límites honestos: el proxy `CONNECT` es opaco para el operador, pero el SNI, el fingerprint TLS,
-  el DNS y cualquier HTTP en claro siguen siendo visibles. Nada de esto garantiza saltarse la
-  política del operador; ver §2 y los términos de servicio.
+  por lo que **el TTL de salida es el del teléfono** y no arrastra el del cliente, a diferencia del
+  reenvío directo por kernel del tethering.
+- Límites técnicos: aunque `CONNECT` cifra el flujo HTTPS, el SNI, el fingerprint TLS, el DNS y el
+  tráfico HTTP sin cifrar siguen siendo observables. Ninguna de estas medidas garantiza evadir
+  políticas de operador; ver §2 y los términos de servicio.
 
-## 3. Si se quiere la IP fija "de verdad"
+## 4. Si se quiere la IP fija "de verdad"
 
 Camino recomendado si el objetivo es reproducibilidad de configuración (no ofuscación):
 
@@ -161,10 +159,9 @@ Camino recomendado si el objetivo es reproducibilidad de configuración (no ofus
 
 ---
 
-## 4. Nota sobre Android 17 (API 37)
+## 5. Consideraciones sobre Android 17 (API 37)
 
-`targetSdk` sigue en **36**. Al subir a 37 el sistema exige `ACCESS_LOCAL_NETWORK` (grupo
-`NEARBY_DEVICES`) para *aceptar conexiones entrantes* de la LAN, que es exactamente lo que hace el
-proxy del host. La migración implica declarar el permiso, pedirlo en runtime y manejar la denegación
-antes de enlazar el socket de escucha; se hace en un cambio aparte para no mezclarlo con la
-actualización de toolchain.
+El proyecto mantiene `targetSdk` en **36** (Android 16). Una futura migración a `targetSdk` 37
+implicará declarar y solicitar en tiempo de ejecución el permiso `ACCESS_LOCAL_NETWORK` (grupo
+`NEARBY_DEVICES`) para aceptar conexiones entrantes de la red local, así como gestionar su
+denegación antes de enlazar el socket de escucha del proxy.

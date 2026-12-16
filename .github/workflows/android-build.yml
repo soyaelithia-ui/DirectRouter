@@ -12,8 +12,6 @@ on:
 jobs:
   build:
     name: Test & Assemble Debug APK
-    # The repo used to run on a self-hosted runner that lived in a throwaway sandbox, so every
-    # run queued forever once that box was gone. GitHub-hosted runners are always available.
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -36,7 +34,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit + Robolectric UI tests and build debug APK
+      - name: Run unit tests and build debug APK
         run: chmod +x gradlew && ./gradlew testDebugUnitTest assembleDebug
 
       - name: Upload test reports

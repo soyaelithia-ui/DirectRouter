@@ -25,13 +25,11 @@ Descarga el APK listo para instalar desde la última versión publicada en GitHu
 
 ## Novedades en v1.3.0
 
-- **Toolchain al día:** AGP **9.5.3** con Kotlin integrado (2.5.0), Gradle **9.9.4**, `compileSdk 37.2`, `targetSdk 36` y Compose BOM **2026.12.00**. Se eliminan los dos parches que había para compilar contra API 34.
-- **El cliente ya no necesita una IP fija:** en Tethering Nativo la subred del hotspot cambia entre sesiones (`192.168.4x.1`, `10.x.x.1`…). El nuevo **autodescubrimiento** resuelve el gateway de la red a la que estás conectado, deduce el `.1` de tu propia IP y prefijo, y valida cada candidato con un TCP connect antes de guardarlo.
-- **El host se readapta solo:** si Android rota la subred con el tethering todavía arriba, el proxy **abre el listener nuevo en el mismo puerto y sólo después cierra el viejo**, manteniendo el contador de tráfico. Antes había que apagar y encender el router a mano.
-- **Velocidad:** buffers de socket de **256 KB** dimensionados antes del `connect()` (el valor por defecto de Android limita un flujo a `64 KB/RTT`) y `TCP_NODELAY` + keep-alive en ambos extremos.
-- **Ofuscación:** se **descartan las cabeceras de identidad del cliente** al reenviar HTTP (`X-Forwarded-For`, `X-Real-IP`, `Via`, `Forwarded`, `Client-IP`, `True-Client-IP`, `CF-Connecting-IP`). Con proxy o Cliente VPN el paquete lo origina un socket del propio proceso, así que no arrastra el TTL del cliente.
-- **Tests reales:** suite de **UI con Compose + Robolectric** (Host y Cliente VPN: pulsaciones reales, no capturas), más cobertura de hardening del proxy y del autodescubrimiento. **52 tests** en total.
-- **Corregido:** `stop()` del proxy podía lanzar `NoSuchElementException` al iterar el set de clientes mientras otro hilo se borraba, algo que ocurre justo durante el nuevo rebind en caliente.
+- **Autodescubrimiento de host en Tethering Nativo:** en Tethering Nativo la subred del hotspot cambia entre sesiones (`192.168.4x.1`, `10.x.x.1`…). El Cliente VPN resuelve automáticamente el gateway de la red conectada (o deduce el `.1` a partir de su propia IP y prefijo) y valida cada candidato mediante conexión TCP antes de guardarlo, sin requerir IP fija manual.
+- **Reenlace automático del servidor proxy:** si Android cambia la subred del hotspot mientras el tethering está activo, el proxy abre el nuevo listener en el mismo puerto antes de cerrar el anterior, manteniendo el servicio operativo y conservando el contador de tráfico.
+- **Rendimiento TCP mejorado:** ajuste de buffers de socket a **256 KB** antes de conectar, junto con `TCP_NODELAY` y *keep-alive* en ambos extremos para reducir la latencia y evitar cuellos de botella por el límite por defecto.
+- **Privacidad en cabeceras HTTP:** se eliminan las cabeceras de identidad del cliente al reenviar peticiones HTTP (`X-Forwarded-For`, `X-Real-IP`, `Via`, `Forwarded`, `Client-IP`, `True-Client-IP`, `CF-Connecting-IP`). Además, el tráfico saliente del proxy y del Cliente VPN se origina en sockets del propio dispositivo, conservando el TTL del teléfono.
+- **Estabilidad y compatibilidad:** corregida una condición de carrera al cerrar conexiones activas durante la detención o el reenlace automático del proxy, actualizado el SDK objetivo a **Android 16 (`targetSdk 36`)** y actualizado el motor **`hev-socks5-tunnel` (`1.14.8`)**.
 
 ---
 
@@ -122,12 +120,9 @@ Ideal cuando quieres que **todas las aplicaciones** del segundo Android (incluye
 ## Compilación Local
 
 ### Requisitos de compilación
-- **JDK 17** (AGP 9.5 también acepta JDK 21).
-- **Android SDK** con `platforms;android-37.2` y `build-tools;37.0.0`
-  (`compileSdk 37.2`, `targetSdk 36`), `ANDROID_HOME` configurado o `local.properties`
-  apuntando a tu SDK.
-- **Gradle 9.9.4**, descargado automáticamente por el wrapper.
-- Kotlin lo aporta el soporte integrado de AGP 9 (no hay plugin `kotlin-android` que aplicar).
+- **JDK 17** o **JDK 21**.
+- **Android SDK** con `platforms;android-37.2` y `build-tools;37.0.0` (`compileSdk 37.2`, `targetSdk 36`, `minSdk 26`), con `ANDROID_HOME` configurado o `local.properties` apuntando a tu SDK.
+- **Gradle 9.9.4** (descargado automáticamente mediante el wrapper `./gradlew`).
 
 ### Comandos
 

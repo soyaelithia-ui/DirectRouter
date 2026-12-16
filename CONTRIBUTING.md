@@ -8,10 +8,10 @@ Thank you for your interest in contributing to **DirectRouter**! This is an open
 
 ## Requisitos de desarrollo / Development Requirements
 
-- **JDK 17**
-- **Android SDK** (`compileSdk 34` / API 34, `minSdk 26` / Android 8.0+)
+- **JDK 17** o **JDK 21**
+- **Android SDK** (`compileSdk 37.2` / `platforms;android-37.2`, `build-tools;37.0.0`, `targetSdk 36`, `minSdk 26` / Android 8.0+)
 - `ANDROID_HOME` configurado en tu entorno (o archivo `local.properties` con `sdk.dir=/ruta/a/tu/android-sdk`)
-- **Android Studio** (recomendado) o línea de comandos con **Gradle Wrapper** (`./gradlew`)
+- **Android Studio** (recomendado) o línea de comandos con **Gradle Wrapper** (`./gradlew`, Gradle 9.9.4)
 
 ---
 

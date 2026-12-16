@@ -19,7 +19,7 @@ Describe de forma clara qué ocurrió y en qué situación.
 Describe qué esperabas que ocurriera.
 
 ## Entorno del dispositivo / Device Environment
-- **Versión de DirectRouter:** (ej. `v1.2.0`)
+- **Versión de DirectRouter:** (ej. `v1.3.0`)
 - **Versión de Android:** (ej. Android 14 / API 34)
 - **Fabricante / OEM y capa:** (ej. Xiaomi HyperOS, Samsung OneUI, Pixel, Huawei/Honor, Oppo/Vivo, Motorola)
 - **Modo utilizado:** (`Wi-Fi Direct` / `Tethering Nativo` / `Cliente VPN`)

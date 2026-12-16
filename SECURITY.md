@@ -4,12 +4,13 @@
 
 | Versión | Estado |
 | ------- | ------ |
-| `1.2.x` | :white_check_mark: Soportada / Supported |
-| `< 1.2.0` | :x: Sin soporte (actualizar a `v1.2.0+`) / Unsupported |
+| `1.3.x` | :white_check_mark: Soportada / Supported |
+| `1.2.x` | :white_check_mark: Soportada (se recomienda actualizar a `v1.3.0`) / Supported (updating to `v1.3.0` recommended) |
+| `< 1.2.0` | :x: Sin soporte (actualizar a `v1.3.0+`) / Unsupported |
 
 ---
 
-## Modelo de seguridad de DirectRouter (`v1.2.0`)
+## Modelo de seguridad de DirectRouter (`v1.2.0+`)
 
 DirectRouter está diseñado para compartir conexión localmente sin requerir root, minimizando la superficie de exposición del dispositivo Host:
 
@@ -34,6 +35,8 @@ DirectRouter está diseñado para compartir conexión localmente sin requerir ro
    - Permisos mínimos acotados por nivel de API (`NEARBY_WIFI_DEVICES` con `neverForLocation` en Android 13+; `ACCESS_FINE_LOCATION` limitado a `maxSdkVersion="32"`).
 7. **Privacidad en notificaciones:**
    - Modo privacidad opcional (`VISIBILITY_SECRET`) que oculta SSID e IP en la barra de estado y en la pantalla bloqueada.
+8. **Limpieza de cabeceras de identidad HTTP (`v1.3.0+`):**
+   - Al reenviar tráfico HTTP se eliminan las cabeceras `X-Forwarded-For`, `X-Real-IP`, `Via`, `Forwarded`, `Client-IP`, `True-Client-IP` y `CF-Connecting-IP` para no exponer la dirección privada ni la cadena de proxy del dispositivo cliente.
 
 ---
 
