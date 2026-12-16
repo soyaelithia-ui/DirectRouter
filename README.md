@@ -16,10 +16,22 @@ Descarga el APK listo para instalar desde la última versión publicada en GitHu
 👉 **[Descargar última versión (APK) — GitHub Releases](https://github.com/soyaelithia-ui/DirectRouter/releases/latest)**
 
 ### Pasos para instalar el APK en Android
-1. Abre el enlace anterior desde tu teléfono Android y descarga el archivo `DirectRouter-v1.2.0-debug.apk` en la sección **Assets**.
+1. Abre el enlace anterior desde tu teléfono Android y descarga el archivo `DirectRouter-v1.3.0-debug.apk` en la sección **Assets**.
 2. Toca el archivo descargado desde tus notificaciones o desde el gestor de archivos (**Descargas**).
 3. Si Android lo solicita, habilita **Instalar aplicaciones desconocidas** (*Ajustes → Seguridad / Aplicaciones → Instalar apps desconocidas* para tu navegador o gestor de archivos).
 4. Confirma tocando **Instalar** y luego abre **DirectRouter**.
+
+---
+
+## Novedades en v1.3.0
+
+- **Toolchain al día:** AGP **9.5.3** con Kotlin integrado (2.5.0), Gradle **9.9.4**, `compileSdk 37.2`, `targetSdk 36` y Compose BOM **2026.12.00**. Se eliminan los dos parches que había para compilar contra API 34.
+- **El cliente ya no necesita una IP fija:** en Tethering Nativo la subred del hotspot cambia entre sesiones (`192.168.4x.1`, `10.x.x.1`…). El nuevo **autodescubrimiento** resuelve el gateway de la red a la que estás conectado, deduce el `.1` de tu propia IP y prefijo, y valida cada candidato con un TCP connect antes de guardarlo.
+- **El host se readapta solo:** si Android rota la subred con el tethering todavía arriba, el proxy **abre el listener nuevo en el mismo puerto y sólo después cierra el viejo**, manteniendo el contador de tráfico. Antes había que apagar y encender el router a mano.
+- **Velocidad:** buffers de socket de **256 KB** dimensionados antes del `connect()` (el valor por defecto de Android limita un flujo a `64 KB/RTT`) y `TCP_NODELAY` + keep-alive en ambos extremos.
+- **Ofuscación:** se **descartan las cabeceras de identidad del cliente** al reenviar HTTP (`X-Forwarded-For`, `X-Real-IP`, `Via`, `Forwarded`, `Client-IP`, `True-Client-IP`, `CF-Connecting-IP`). Con proxy o Cliente VPN el paquete lo origina un socket del propio proceso, así que no arrastra el TTL del cliente.
+- **Tests reales:** suite de **UI con Compose + Robolectric** (Host y Cliente VPN: pulsaciones reales, no capturas), más cobertura de hardening del proxy y del autodescubrimiento. **52 tests** en total.
+- **Corregido:** `stop()` del proxy podía lanzar `NoSuchElementException` al iterar el set de clientes mientras otro hilo se borraba, algo que ocurre justo durante el nuevo rebind en caliente.
 
 ---
 
