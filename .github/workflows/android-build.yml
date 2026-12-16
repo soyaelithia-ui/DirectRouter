@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    name: Test & Assemble Debug APK
+    name: Test, Lint & Assemble APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -34,15 +34,18 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests and build debug APK
-        run: chmod +x gradlew && ./gradlew testDebugUnitTest assembleDebug
+      - name: Run unit tests, lint, and build APKs
+        run: chmod +x gradlew && ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
 
-      - name: Upload test reports
+      - name: Upload test & lint reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: DirectRouter-test-reports
-          path: app/build/reports/tests/testDebugUnitTest
+          name: DirectRouter-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
           if-no-files-found: ignore
 
       - name: Upload Debug APK artifact
@@ -50,4 +53,11 @@ jobs:
         with:
           name: DirectRouter-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DirectRouter-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error

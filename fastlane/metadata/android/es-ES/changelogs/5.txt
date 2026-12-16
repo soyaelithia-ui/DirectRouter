@@ -1,0 +1,4 @@
+- Deshabilitado el bloque dependenciesInfo para compatibilidad con F-Droid e IzzyOnDroid.
+- Añadida configuración opcional de firma release mediante keystore.properties o variables de entorno.
+- Eliminada la contraseña inicial estática de Wi-Fi Direct en favor de generación aleatoria garantizada.
+- Unificado el idioma de mensajes de diagnóstico del Cliente VPN y depurados recursos sin uso.

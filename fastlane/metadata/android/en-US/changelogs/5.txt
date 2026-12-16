@@ -1,0 +1,4 @@
+- Disabled Google dependenciesInfo metadata block for F-Droid and IzzyOnDroid compatibility.
+- Added optional release signing config via keystore.properties or CI environment variables.
+- Removed static default Wi-Fi Direct passphrase in favor of guaranteed random generation.
+- Unified VPN Client probe error localization and removed unused string resources.

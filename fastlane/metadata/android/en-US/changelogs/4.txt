@@ -1,0 +1,5 @@
+- VPN Client auto-discovers the active gateway when Native Tethering rotates subnets across sessions.
+- Automatic proxy rebinding keeps the service and traffic counters running on hotspot subnet changes.
+- 256 KB TCP socket buffers, TCP_NODELAY, and keep-alive for higher throughput.
+- Strips 10 client identity HTTP headers (X-Forwarded-For, X-Real-IP, Forwarded, Via, etc.).
+- Updated targetSdk to Android 16 (API 36) and hev-socks5-tunnel to 1.14.8, plus proxy stop race fix.

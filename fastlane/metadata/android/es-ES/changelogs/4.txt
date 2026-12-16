@@ -1,0 +1,5 @@
+- Autodescubrimiento automático del gateway en el Cliente VPN cuando Tethering Nativo rota la subred.
+- Reenlace automático del proxy en caliente manteniendo el servicio activo y el contador de tráfico.
+- Buffers TCP de 256 KB, TCP_NODELAY y keep-alive para mayor rendimiento.
+- Eliminación de 10 cabeceras HTTP de identidad del cliente al reenviar peticiones.
+- targetSdk actualizado a Android 16 (API 36), hev-socks5-tunnel 1.14.8 y corrección en cierre seguro.
