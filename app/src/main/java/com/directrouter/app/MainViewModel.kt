@@ -127,7 +127,9 @@ class MainViewModel(
     fun probeHostConnection(hostIp: String, hostPort: Int) {
         val cleanIp = hostIp.trim()
         if (!ValidationUtils.isValidHostIp(cleanIp) || !ValidationUtils.isValidPort(hostPort)) {
-            _probeState.value = ConnectionProbeState.Failure("IP / Port invalid")
+            _probeState.value = ConnectionProbeState.Failure(
+                appContext.getString(R.string.probe_invalid_endpoint),
+            )
             return
         }
         probeJob?.cancel()
@@ -162,7 +164,7 @@ class MainViewModel(
                 ConnectionProbeState.Failure(
                     result.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: result.exceptionOrNull()?.javaClass?.simpleName
-                        ?: "Host unreachable",
+                        ?: appContext.getString(R.string.probe_host_unreachable),
                 )
             }
         }

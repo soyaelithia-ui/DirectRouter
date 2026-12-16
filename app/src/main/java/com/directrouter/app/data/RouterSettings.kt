@@ -27,7 +27,7 @@ enum class BindMode {
 data class RouterSettings(
     val proxyPort: Int = 8080,
     val ssidSuffix: String = "DirectRouter",
-    val passphrase: String = "Direct1234",
+    val passphrase: String = "",
     val wifiBand: WifiBand = WifiBand.AUTO,
     val keepCpuAwake: Boolean = true,
     val clientHostIp: String = "192.168.49.1",

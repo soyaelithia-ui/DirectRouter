@@ -27,6 +27,9 @@ class SettingsRepository(context: Context) {
     private val dataStore: DataStore<Preferences> =
         context.applicationContext.routerSettingsDataStore
     private val initMutex = Mutex()
+    private val fallbackPassphrase: String by lazy {
+        ValidationUtils.generateRandomPassphrase(10)
+    }
 
     val settingsFlow: Flow<RouterSettings> = dataStore.data
         .onStart { ensurePassphraseInitialized() }
@@ -297,7 +300,7 @@ class SettingsRepository(context: Context) {
         ) {
             storedPassphrase
         } else {
-            defaults.passphrase
+            fallbackPassphrase
         }
 
         val wifiBand = this[KEY_WIFI_BAND]

@@ -24,6 +24,9 @@
 
     <!-- Android 8-12 Wi-Fi Direct requirement -->
     <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION"
+        android:maxSdkVersion="32" />
+    <uses-permission
         android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="32" />
 

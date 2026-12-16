@@ -449,9 +449,7 @@ class HybridProxyServerTest {
             assertEquals(2_048L, tracker.snapshot.value.bytesUp)
             assertEquals(4_096L, tracker.snapshot.value.bytesDown)
 
-            // The ticker reports the delta since its previous tick, so a rate is only non-zero on
-            // the tick that follows new bytes. Keep pushing bytes while polling instead of
-            // sleeping a fixed interval: under a loaded CI box the ticker can drift past 1.15 s.
+            // Poll while pushing bytes until the 1s stats ticker computes non-zero rates.
             var sawUpRate = false
             var sawDownRate = false
             val deadline = System.currentTimeMillis() + 6_000L
@@ -798,7 +796,7 @@ class HybridProxyServerTest {
                             assertEquals(0x00, reply.rep)
                         }
 
-                        // Hold all 80 tunnels open simultaneously (160+ active proxy relay threads!)
+                        // Hold all 80 tunnels open simultaneously.
                         allEstablished.countDown()
                         assertTrue(
                             "Timed out waiting for all $concurrency tunnels to establish",

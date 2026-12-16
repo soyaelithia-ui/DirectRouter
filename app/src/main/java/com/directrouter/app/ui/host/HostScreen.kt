@@ -236,7 +236,10 @@ private fun requiredRuntimePermissions(shareMode: HostShareMode): Array<String> 
                     Manifest.permission.POST_NOTIFICATIONS,
                 )
             } else {
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                )
             }
         }
     }
@@ -1216,7 +1219,12 @@ private fun CredentialsCard(
 
                 CredentialRow(
                     label = tr("Contraseña", "Passphrase"),
-                    value = if (showPassword) passphrase else "•".repeat(passphrase.length.coerceIn(8, 14)),
+                    value = when {
+                        passphrase.isBlank() && showPassword -> tr("Generando…", "Generating…")
+                        passphrase.isBlank() -> "•".repeat(10)
+                        showPassword -> passphrase
+                        else -> "•".repeat(passphrase.length.coerceIn(8, 14))
+                    },
                     trailingExtra = {
                         IconButton(onClick = onTogglePassword) {
                             Icon(
@@ -1229,7 +1237,11 @@ private fun CredentialsCard(
                             )
                         }
                     },
-                    onCopy = { onCopy(tr("Contraseña", "Passphrase"), passphrase) },
+                    onCopy = {
+                        if (passphrase.isNotBlank()) {
+                            onCopy(tr("Contraseña", "Passphrase"), passphrase)
+                        }
+                    },
                 )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

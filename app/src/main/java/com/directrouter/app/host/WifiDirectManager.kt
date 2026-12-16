@@ -17,6 +17,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.directrouter.app.data.RouterSettings
+import com.directrouter.app.data.ValidationUtils
 import com.directrouter.app.data.WifiBand
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -124,11 +125,20 @@ class WifiDirectManager(
             return false
         }
 
-        activeSettings = settings
+        val effectivePassphrase = settings.passphrase.takeIf {
+            ValidationUtils.isValidPassphrase(it)
+        } ?: ValidationUtils.generateRandomPassphrase(10)
+        val effectiveSettings = if (effectivePassphrase == settings.passphrase) {
+            settings
+        } else {
+            settings.copy(passphrase = effectivePassphrase)
+        }
+
+        activeSettings = effectiveSettings
         onGroupUpdatedCallback = onGroupUpdated
         onErrorCallback = onError
-        lastKnownSsid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) settings.fullSsid else ""
-        lastKnownPassphrase = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) settings.passphrase else ""
+        lastKnownSsid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) effectiveSettings.fullSsid else ""
+        lastKnownPassphrase = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) effectivePassphrase else ""
         lastKnownIp = WifiDirectInfo.DEFAULT_GROUP_OWNER_IP
         lastKnownClients = 0
 
@@ -149,21 +159,21 @@ class WifiDirectManager(
             delay(350L)
         }
 
-        var result = createGroupAttempt(manager, ch, settings, forceAutoBand = false)
+        var result = createGroupAttempt(manager, ch, effectiveSettings, forceAutoBand = false)
 
         // Retry once on BUSY or if 5GHz band is unsupported by hardware.
         if (result == WifiP2pManager.BUSY) {
             Log.w(TAG, "createGroup returned BUSY, retrying after delay...")
             removeGroupSuspend(manager, ch)
             delay(750L)
-            result = createGroupAttempt(manager, ch, settings, forceAutoBand = false)
+            result = createGroupAttempt(manager, ch, effectiveSettings, forceAutoBand = false)
         } else if (result != RESULT_SUCCESS &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            settings.wifiBand != WifiBand.AUTO
+            effectiveSettings.wifiBand != WifiBand.AUTO
         ) {
-            Log.w(TAG, "createGroup failed with band=${settings.wifiBand} (code=$result), retrying with AUTO band")
+            Log.w(TAG, "createGroup failed with band=${effectiveSettings.wifiBand} (code=$result), retrying with AUTO band")
             delay(350L)
-            result = createGroupAttempt(manager, ch, settings, forceAutoBand = true)
+            result = createGroupAttempt(manager, ch, effectiveSettings, forceAutoBand = true)
         }
 
         if (result != RESULT_SUCCESS) {
@@ -177,8 +187,8 @@ class WifiDirectManager(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             onGroupUpdated(
                 WifiDirectInfo(
-                    ssid = settings.fullSsid,
-                    passphrase = settings.passphrase,
+                    ssid = effectiveSettings.fullSsid,
+                    passphrase = effectivePassphrase,
                     ipAddress = WifiDirectInfo.DEFAULT_GROUP_OWNER_IP,
                     connectedClients = 0,
                 ),

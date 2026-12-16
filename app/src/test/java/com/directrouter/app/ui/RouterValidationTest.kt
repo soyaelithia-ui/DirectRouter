@@ -10,6 +10,7 @@ import com.directrouter.app.ui.host.extractIpFromInterfaceEntry
 import com.directrouter.app.ui.util.Formatters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -244,6 +245,8 @@ class RouterValidationTest {
         )
 
         val settings = RouterSettings()
+        assertNotEquals("Direct1234", settings.passphrase)
+        assertEquals("", settings.passphrase)
         assertEquals(HostShareMode.WIFI_DIRECT, settings.hostShareMode)
         assertEquals(AppThemeMode.SYSTEM, settings.themeMode)
         assertFalse(settings.dynamicColor)

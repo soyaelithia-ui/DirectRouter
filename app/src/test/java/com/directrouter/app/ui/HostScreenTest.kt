@@ -1,28 +1,23 @@
 package com.directrouter.app.ui
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.performScrollToNode
-import com.directrouter.app.client.ClientVpnState
 import com.directrouter.app.data.AppThemeMode
 import com.directrouter.app.data.HostShareMode
 import com.directrouter.app.data.RouterSettings
 import com.directrouter.app.host.HostServiceState
 import com.directrouter.app.host.ServiceStatus
 import com.directrouter.app.proxy.TrafficSnapshot
-import com.directrouter.app.ui.client.ClientVpnScreen
 import com.directrouter.app.ui.host.HostScreen
 import com.directrouter.app.ui.theme.DirectRouterTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,9 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Real UI tests: the composables are inflated, laid out and clicked for actual, on the JVM via
- * Robolectric (no emulator, no KVM). These cover the host power flow and the client screen's
- * callbacks, which is where a tethering regression would show up first.
+ * Compose UI tests for [HostScreen] running on the JVM via Robolectric.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "es-rES-w411dp-h891dp-xhdpi")
@@ -157,13 +150,10 @@ class HostScreenTest {
                 ),
             ),
         )
-        // The hero card renders without crashing on non-zero stats; connection count is shown.
-        // HostScreen's root is a LazyColumn: off-screen items are not composed, so scroll the
-        // list itself until the stats card exists.
+        // Scroll the LazyColumn to bring the stats card into composition.
         composeRule.onNode(hasScrollAction())
             .performScrollToNode(hasText("Conexiones activas", substring = true))
-        // "Conexiones activas" appears in both the metric tile subtitle and the footer, so
-        // assert on the list of matches rather than a single node.
+        // "Conexiones activas" appears in both the metric label and footer.
         composeRule.onAllNodesWithText("Conexiones activas", substring = true)
             .onFirst()
             .assertIsDisplayed()

@@ -1,8 +1,7 @@
 package com.directrouter.app.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,7 +15,6 @@ import com.directrouter.app.host.ServiceStatus
 import com.directrouter.app.ui.client.ClientVpnScreen
 import com.directrouter.app.ui.theme.DirectRouterTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +37,7 @@ class ClientVpnScreenTest {
         onProbe: (String, Int) -> Unit = { _, _ -> },
         onConnect: (String, Int) -> Unit = { _, _ -> },
         onUpdateAuth: (String, String) -> Unit = { _, _ -> },
+        onShowMessage: (String) -> Unit = {},
     ) {
         composeRule.setContent {
             DirectRouterTheme(themeMode = AppThemeMode.LIGHT, dynamicColor = false) {
@@ -51,7 +50,7 @@ class ClientVpnScreenTest {
                     onSaveEndpoint = onSaveEndpoint,
                     onProbeConnection = onProbe,
                     onClearProbe = {},
-                    onShowMessage = {},
+                    onShowMessage = onShowMessage,
                     onUpdateClientAuth = onUpdateAuth,
                 )
             }
@@ -123,11 +122,24 @@ class ClientVpnScreenTest {
 
     @Test
     fun invalidPort_disablesConnectAndWarns() {
-        renderClient(settings = RouterSettings(clientHostPort = 80))
+        var connectCalls = 0
+        val messages = mutableListOf<String>()
+        renderClient(
+            settings = RouterSettings(clientHostPort = 80),
+            onConnect = { _, _ -> connectCalls++ },
+            onShowMessage = { messages += it },
+        )
 
         composeRule.onNodeWithText("Conectar VPN").assertIsDisplayed()
-        // Port 80 is below the accepted 1024-65535 range, so the toggle stays inert.
-        composeRule.onNodeWithText("Conectar VPN").performClick()
+        // Port 80 is below the accepted 1024-65535 range, so Save stays disabled and Connect warns.
+        composeRule.onNodeWithText("Guardar").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithText("Conectar VPN").performScrollTo().performClick()
         composeRule.waitForIdle()
+
+        assertEquals(0, connectCalls)
+        assertEquals(
+            listOf("Verifica la IP del Host y el Puerto (1024–65535)."),
+            messages,
+        )
     }
 }
