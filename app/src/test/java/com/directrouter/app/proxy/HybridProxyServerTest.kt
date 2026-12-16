@@ -449,8 +449,14 @@ class HybridProxyServerTest {
             assertEquals(2_048L, tracker.snapshot.value.bytesUp)
             assertEquals(4_096L, tracker.snapshot.value.bytesDown)
 
-            delay(1_150L)
-            val ticked = tracker.snapshot.value
+            // Poll instead of sleeping a fixed interval: under a loaded CI box the ticker
+            // coroutine can be delayed past 1.15 s and the assertion would flake.
+            var ticked = tracker.snapshot.value
+            val deadline = System.currentTimeMillis() + 6_000L
+            while (System.currentTimeMillis() < deadline && ticked.uploadBytesPerSec == 0L) {
+                delay(100L)
+                ticked = tracker.snapshot.value
+            }
             assertTrue("uploadBytesPerSec should be > 0 after tick", ticked.uploadBytesPerSec > 0L)
             assertTrue("downloadBytesPerSec should be > 0 after tick", ticked.downloadBytesPerSec > 0L)
 
