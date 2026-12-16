@@ -7,7 +7,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performScrollToNode
 import com.directrouter.app.client.ClientVpnState
 import com.directrouter.app.data.AppThemeMode
 import com.directrouter.app.data.HostShareMode
@@ -155,8 +156,10 @@ class HostScreenTest {
             ),
         )
         // The hero card renders without crashing on non-zero stats; connection count is shown.
-        composeRule.onNodeWithText("Conexiones activas", substring = true)
-            .performScrollTo()
-            .assertIsDisplayed()
+        // HostScreen's root is a LazyColumn: off-screen items are not composed, so scroll the
+        // list itself until the stats card exists.
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Conexiones activas", substring = true))
+        composeRule.onNodeWithText("Conexiones activas", substring = true).assertIsDisplayed()
     }
 }
