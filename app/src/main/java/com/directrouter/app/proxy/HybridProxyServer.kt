@@ -24,6 +24,8 @@ import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.util.Collections
+import java.util.ConcurrentModificationException
+import java.util.NoSuchElementException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import java.util.concurrent.SynchronousQueue
@@ -147,7 +149,11 @@ class HybridProxyServer(
             proxyDispatcher = null
             executorToShutdown = proxyExecutor
             proxyExecutor = null
-            clientsToClose = activeClientSockets.toList()
+            // ConcurrentHashMap's iterator is weakly consistent but can still throw
+            // NoSuchElementException when an entry disappears between hasNext() and next():
+            // client threads remove themselves from this set at any time, including right
+            // here during a hot rebind. Snapshot defensively so stop() never throws.
+            clientsToClose = snapshotActiveClients()
             activeClientSockets.clear()
         }
 
@@ -159,6 +165,23 @@ class HybridProxyServer(
         scopeToCancel?.cancel()
         runCatching { executorToShutdown?.shutdownNow() }
         runCatching { dispatcherToClose?.close() }
+    }
+
+    private fun snapshotActiveClients(): List<Socket> {
+        val snapshot = ArrayList<Socket>(activeClientSockets.size)
+        val iterator = activeClientSockets.iterator()
+        while (true) {
+            val next = try {
+                if (!iterator.hasNext()) break
+                iterator.next()
+            } catch (_: NoSuchElementException) {
+                break
+            } catch (_: ConcurrentModificationException) {
+                break
+            }
+            snapshot.add(next)
+        }
+        return snapshot
     }
 
     private fun collectLocalAddresses(
@@ -283,8 +306,7 @@ class HybridProxyServer(
     ) {
         statsTracker.onConnectionOpened()
         try {
-            clientSocket.tcpNoDelay = true
-            clientSocket.keepAlive = true
+            ProxySocketTuning.tuneConnected(clientSocket)
             clientSocket.soTimeout = HANDSHAKE_TIMEOUT_MS
 
             val pushbackIn = PushbackInputStream(clientSocket.getInputStream(), PUSHBACK_BUFFER_SIZE)

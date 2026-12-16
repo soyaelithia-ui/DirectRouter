@@ -31,6 +31,25 @@ internal object HttpProxyHandler {
         "trailers",
     )
 
+    /**
+     * Headers that identify the *client* to the origin server. A client behind this proxy must
+     * not be able to stamp its own address or proxy chain onto requests we forward: that leaks
+     * the client to the origin exactly as if it had gone out directly. Dropping them keeps the
+     * forwarded request looking like it came from the router's own app.
+     */
+    private val CLIENT_IDENTITY_HEADERS = setOf(
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-real-ip",
+        "forwarded",
+        "via",
+        "client-ip",
+        "x-client-ip",
+        "true-client-ip",
+        "cf-connecting-ip",
+    )
+
     private val PAC_PATHS = setOf("/proxy.pac", "/wpad.dat")
 
     private val RESPONSE_200_ESTABLISHED =
@@ -448,6 +467,7 @@ internal object HttpProxyHandler {
         for ((name, value) in request.headers) {
             val lower = name.lowercase()
             if (lower in HOP_BY_HOP_HEADERS) continue
+            if (lower in CLIENT_IDENTITY_HEADERS) continue
             if (lower == "host") {
                 hasHostHeader = true
             }

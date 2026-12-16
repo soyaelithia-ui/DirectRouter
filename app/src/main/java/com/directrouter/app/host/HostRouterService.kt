@@ -682,8 +682,72 @@ class HostRouterService : Service() {
                     }
                     updateNotification(force = true)
                 }
+
+                // Android can rotate the hotspot subnet while tethering stays up (e.g. the phone
+                // switches upstream or the AP restarts after sleep). The proxy stays bound to the
+                // old address and silently stops accepting clients, so follow the new address with
+                // a hot restart instead of asking the user to power-cycle the router.
+                if (bindMode == BindMode.AUTO_LOCAL) {
+                    val followUp = detected.firstOrNull()
+                    if (followUp != null && followUp.ipAddress != state.boundAddress) {
+                        Log.i(
+                            TAG,
+                            "Tethering interface moved from ${state.boundAddress} to " +
+                                "${followUp.ipAddress}; rebinding proxy",
+                        )
+                        rebindProxyTo(followUp.ipAddress)
+                    }
+                }
             }
         }
+    }
+
+    /**
+     * Restarts the proxy on [newBindAddress] keeping the same port, stats tracker and session
+     * state, so connected clients only see a brief refusal instead of a dead endpoint.
+     */
+    private suspend fun rebindProxyTo(newBindAddress: String) {
+        val serverToStop = proxyServer ?: return
+        val tracker = statsTracker ?: return
+        val state = HostStateHolder.state.value
+        val port = state.port
+
+        // Open the new listener first: if the port cannot be taken on the new address we keep
+        // serving the old one rather than leaving the user with nothing.
+        val replacement = HybridProxyServer(tracker)
+        val localAddresses = withContext(Dispatchers.IO) {
+            NetworkInterfaceScanner.getAllLocalInetAddresses()
+        }
+        val securityPolicy = serverToStop.securityPolicy
+        try {
+            replacement.start(
+                port = port,
+                bindAddress = newBindAddress,
+                securityPolicy = securityPolicy,
+                localAddresses = localAddresses,
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Rebind to $newBindAddress:$port failed, keeping previous listener", e)
+            runCatching { replacement.stop() }
+            return
+        }
+
+        proxyServer = replacement
+        withContext(Dispatchers.IO) {
+            runCatching { serverToStop.stop() }
+        }
+
+        HostStateHolder.update { current ->
+            if (current.status != ServiceStatus.RUNNING) return@update current
+            current.copy(
+                boundAddress = newBindAddress,
+                ipAddress = newBindAddress,
+                port = replacement.boundPort.takeIf { it > 0 } ?: port,
+                localIpAddresses = NetworkInterfaceScanner.scanTetheringIps()
+                    .map { "${it.ipAddress} (${it.name})" },
+            )
+        }
+        updateNotification(force = true)
     }
 
     private fun startStatsCollection(tracker: TrafficStatsTracker) {

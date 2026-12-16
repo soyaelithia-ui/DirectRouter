@@ -37,6 +37,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class DirectVpnService : VpnService() {
@@ -160,7 +161,7 @@ class DirectVpnService : VpnService() {
                 val savedSettings = app.settingsRepository.getCurrentSettings()
                 currentSettings = savedSettings
 
-                val hostIp = requestedIp?.trim()?.takeIf { it.isNotEmpty() }
+                var hostIp = requestedIp?.trim()?.takeIf { it.isNotEmpty() }
                     ?: savedSettings.clientHostIp.trim().ifEmpty { DEFAULT_HOST_IP }
                 val hostPort = if (requestedPort in 1..65535) {
                     requestedPort
@@ -219,6 +220,28 @@ class DirectVpnService : VpnService() {
                             )
                         }
                     }
+                }
+
+                // The configured IP may be stale: native tethering rotates its 192.168.x.0/24
+                // subnet between sessions. Probe the known endpoint and, when it does not
+                // answer, resolve the gateway of the network we just joined.
+                val reachableHost = withContext(Dispatchers.IO) {
+                    RouterEndpointDiscovery.findReachableHost(
+                        candidates = listOf(hostIp),
+                        port = hostPort,
+                        timeoutMs = ENDPOINT_PROBE_TIMEOUT_MS,
+                    ) ?: RouterEndpointDiscovery.findReachableHost(
+                        candidates = RouterEndpointDiscovery.resolveCandidates(
+                            context = this@DirectVpnService,
+                            rememberedIp = hostIp,
+                        ),
+                        port = hostPort,
+                        timeoutMs = ENDPOINT_PROBE_TIMEOUT_MS,
+                    )
+                }
+                if (reachableHost != null && reachableHost.ip != hostIp) {
+                    Log.i(TAG, "Auto-discovered host at ${reachableHost.ip}:$hostPort (was $hostIp)")
+                    hostIp = reachableHost.ip
                 }
 
                 val builder = Builder()
@@ -734,6 +757,7 @@ class DirectVpnService : VpnService() {
         private const val MAPDNS_NETMASK = "255.192.0.0"
         private const val MAPDNS_CACHE_SIZE = 10000
         private const val WIFI_DISCOVERY_WAIT_MS = 1200L
+        private const val ENDPOINT_PROBE_TIMEOUT_MS = 900
         private const val HEV_CONFIG_FILENAME = "hev_tunnel.yml"
 
         const val ACTION_CONNECT = "com.directrouter.app.action.VPN_CONNECT"

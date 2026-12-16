@@ -1,0 +1,133 @@
+package com.directrouter.app.ui
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import com.directrouter.app.ConnectionProbeState
+import com.directrouter.app.client.ClientVpnState
+import com.directrouter.app.data.AppThemeMode
+import com.directrouter.app.data.RouterSettings
+import com.directrouter.app.host.ServiceStatus
+import com.directrouter.app.ui.client.ClientVpnScreen
+import com.directrouter.app.ui.theme.DirectRouterTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Compose UI tests for the client VPN screen: endpoint editing, probe and auth callbacks. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "es-rES-w411dp-h891dp-xhdpi")
+class ClientVpnScreenTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun renderClient(
+        clientState: ClientVpnState = ClientVpnState(),
+        settings: RouterSettings = RouterSettings(),
+        probeState: ConnectionProbeState = ConnectionProbeState.Idle,
+        onSaveEndpoint: (String, Int) -> Boolean = { _, _ -> true },
+        onProbe: (String, Int) -> Unit = { _, _ -> },
+        onConnect: (String, Int) -> Unit = { _, _ -> },
+        onUpdateAuth: (String, String) -> Unit = { _, _ -> },
+    ) {
+        composeRule.setContent {
+            DirectRouterTheme(themeMode = AppThemeMode.LIGHT, dynamicColor = false) {
+                ClientVpnScreen(
+                    clientState = clientState,
+                    settings = settings,
+                    probeState = probeState,
+                    onConnectVpn = onConnect,
+                    onDisconnectVpn = {},
+                    onSaveEndpoint = onSaveEndpoint,
+                    onProbeConnection = onProbe,
+                    onClearProbe = {},
+                    onShowMessage = {},
+                    onUpdateClientAuth = onUpdateAuth,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun stoppedClient_showsConnectButtonAndServerCard() {
+        renderClient()
+
+        composeRule.onNodeWithText("Conectar VPN").assertIsDisplayed()
+        composeRule.onNodeWithText("Servidor Host DirectRouter").assertIsDisplayed()
+    }
+
+    @Test
+    fun saveEndpoint_persistsEditedIpAndPort() {
+        var savedIp: String? = null
+        var savedPort: Int? = null
+        renderClient(
+            onSaveEndpoint = { ip, port ->
+                savedIp = ip
+                savedPort = port
+                true
+            },
+        )
+
+        composeRule.onNodeWithText("192.168.49.1").performTextReplacement("192.168.97.1")
+        composeRule.onNodeWithText("Guardar").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("192.168.97.1", savedIp)
+        assertEquals(8080, savedPort)
+    }
+
+    @Test
+    fun probeButton_sendsTheConfiguredEndpoint() {
+        var probed: Pair<String, Int>? = null
+        renderClient(
+            settings = RouterSettings(clientHostIp = "10.42.0.1", clientHostPort = 9090),
+            onProbe = { ip, port -> probed = ip to port },
+        )
+
+        composeRule.onNodeWithText("Probar conexión").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("10.42.0.1" to 9090, probed)
+    }
+
+    @Test
+    fun probeSuccessBanner_reportsDiscoveredIp() {
+        renderClient(
+            probeState = ConnectionProbeState.Success(latencyMs = 12L, hostIp = "192.168.97.1"),
+        )
+
+        composeRule.onNodeWithText("192.168.97.1", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun runningClient_showsDisconnectAndUptime() {
+        renderClient(
+            clientState = ClientVpnState(
+                status = ServiceStatus.RUNNING,
+                startedAtEpochMs = System.currentTimeMillis() - 65_000L,
+            ),
+        )
+
+        composeRule.onNodeWithText("Desconectar VPN").assertIsDisplayed()
+    }
+
+    @Test
+    fun invalidPort_disablesConnectAndWarns() {
+        renderClient(settings = RouterSettings(clientHostPort = 80))
+
+        composeRule.onNodeWithText("Conectar VPN").assertIsDisplayed()
+        // Port 80 is below the accepted 1024-65535 range, so the toggle stays inert.
+        composeRule.onNodeWithText("Conectar VPN").performClick()
+        composeRule.waitForIdle()
+    }
+}

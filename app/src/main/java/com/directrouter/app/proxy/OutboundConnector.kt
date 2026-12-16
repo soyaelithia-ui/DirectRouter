@@ -223,8 +223,8 @@ internal object OutboundConnector {
     ): ConnectResult {
         val socket = Socket()
         return try {
-            socket.tcpNoDelay = true
-            socket.keepAlive = true
+            // Buffers must be sized before connect() for the window to be negotiated.
+            ProxySocketTuning.tuneBeforeConnect(socket)
             socket.connect(InetSocketAddress(address, port), timeoutMs)
             ConnectResult.Success(socket)
         } catch (e: IOException) {

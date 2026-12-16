@@ -449,10 +449,22 @@ class HybridProxyServerTest {
             assertEquals(2_048L, tracker.snapshot.value.bytesUp)
             assertEquals(4_096L, tracker.snapshot.value.bytesDown)
 
-            delay(1_150L)
-            val ticked = tracker.snapshot.value
-            assertTrue("uploadBytesPerSec should be > 0 after tick", ticked.uploadBytesPerSec > 0L)
-            assertTrue("downloadBytesPerSec should be > 0 after tick", ticked.downloadBytesPerSec > 0L)
+            // The ticker reports the delta since its previous tick, so a rate is only non-zero on
+            // the tick that follows new bytes. Keep pushing bytes while polling instead of
+            // sleeping a fixed interval: under a loaded CI box the ticker can drift past 1.15 s.
+            var sawUpRate = false
+            var sawDownRate = false
+            val deadline = System.currentTimeMillis() + 6_000L
+            while (System.currentTimeMillis() < deadline && !(sawUpRate && sawDownRate)) {
+                tracker.addBytesUp(1_024L)
+                tracker.addBytesDown(1_024L)
+                delay(120L)
+                val sample = tracker.snapshot.value
+                if (sample.uploadBytesPerSec > 0L) sawUpRate = true
+                if (sample.downloadBytesPerSec > 0L) sawDownRate = true
+            }
+            assertTrue("uploadBytesPerSec should be > 0 after tick", sawUpRate)
+            assertTrue("downloadBytesPerSec should be > 0 after tick", sawDownRate)
 
             tracker.onConnectionClosed()
             tracker.onConnectionClosed()

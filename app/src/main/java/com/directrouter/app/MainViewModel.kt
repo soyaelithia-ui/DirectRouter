@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.directrouter.app.client.ClientVpnState
 import com.directrouter.app.client.ClientVpnStateHolder
 import com.directrouter.app.client.DirectVpnService
+import com.directrouter.app.client.RouterEndpointDiscovery
 import com.directrouter.app.data.AppThemeMode
 import com.directrouter.app.data.BindMode
 import com.directrouter.app.data.HostShareMode
@@ -38,7 +39,7 @@ import kotlinx.coroutines.withContext
 sealed interface ConnectionProbeState {
     data object Idle : ConnectionProbeState
     data object Probing : ConnectionProbeState
-    data class Success(val latencyMs: Long) : ConnectionProbeState
+    data class Success(val latencyMs: Long, val hostIp: String? = null) : ConnectionProbeState
     data class Failure(val message: String) : ConnectionProbeState
 }
 
@@ -112,6 +113,17 @@ class MainViewModel(
         return true
     }
 
+    /**
+     * Finds the router on the network we are joined to when the configured endpoint does not
+     * answer, so the client survives the hotspot subnet rotating between sessions.
+     */
+    fun discoverHostEndpoint(hostPort: Int): RouterEndpointDiscovery.ReachableHost? {
+        if (!ValidationUtils.isValidPort(hostPort)) return null
+        val remembered = settings.value.clientHostIp
+        val candidates = RouterEndpointDiscovery.resolveCandidates(appContext, remembered)
+        return RouterEndpointDiscovery.findReachableHost(candidates, hostPort)
+    }
+
     fun probeHostConnection(hostIp: String, hostPort: Int) {
         val cleanIp = hostIp.trim()
         if (!ValidationUtils.isValidHostIp(cleanIp) || !ValidationUtils.isValidPort(hostPort)) {
@@ -134,15 +146,25 @@ class MainViewModel(
                     ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                 }
             }
-            _probeState.value = result.fold(
-                onSuccess = { latencyMs -> ConnectionProbeState.Success(latencyMs) },
-                onFailure = { error ->
-                    ConnectionProbeState.Failure(
-                        error.localizedMessage?.takeIf { it.isNotBlank() }
-                            ?: error.javaClass.simpleName
-                    )
-                },
-            )
+            var reportedIp = cleanIp
+            val discovered = result.getOrNull() ?: withContext(Dispatchers.IO) {
+                runCatching {
+                    RouterEndpointDiscovery.probeEndpoint(appContext, cleanIp, hostPort)
+                }.getOrNull()?.let { found ->
+                    reportedIp = found.ip
+                    saveClientEndpoint(found.ip, hostPort)
+                    found.latencyMs
+                }
+            }
+            _probeState.value = if (discovered != null) {
+                ConnectionProbeState.Success(discovered, reportedIp)
+            } else {
+                ConnectionProbeState.Failure(
+                    result.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: result.exceptionOrNull()?.javaClass?.simpleName
+                        ?: "Host unreachable",
+                )
+            }
         }
     }
 
