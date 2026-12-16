@@ -110,6 +110,43 @@ Matices que no conviene vender de más:
 
 ---
 
+## 2 bis. Qué se implementó para velocidad y ofuscación
+
+Sin root no se puede cambiar cómo marca el operador el NAT del móvil, pero sí se puede quitar
+el sobrecoste que pone la propia app. Lo implementado:
+
+**Velocidad**
+
+- **Buffers de socket dimensionados antes del `connect()`** (`ProxySocketTuning`, 256 KB por
+  sentido). El valor por defecto de Android (~64 KB) limita un solo flujo TCP a
+  `64 KB / RTT`: en un enlace móvil de 50 ms son ~10 Mbit/s aunque la radio dé mucho más, y en un
+  relay se paga dos veces (cliente↔proxy y proxy↔origen). Se aplica tanto al socket aceptado como
+  al saliente, y todos los `set*` son best-effort para que una ROM restrictiva no rompa nada.
+- **`TCP_NODELAY` + keep-alive** en ambos extremos, así el tráfico interactivo no espera al
+  algoritmo de Nagle.
+
+**Estabilidad**
+
+- **Rebind automático del proxy** cuando Android rota la subred del hotspot con el tethering
+  todavía arriba (`HostRouterService.rebindProxyTo`). Antes el proxy se quedaba escuchando en la
+  dirección vieja y los clientes dejaban de conectar sin ningún aviso; ahora el `AUTO_LOCAL`
+  abre el listener nuevo en el mismo puerto y sólo después cierra el viejo, conservando el
+  contador de tráfico y el estado. Si el puerto no se puede tomar en la dirección nueva, se
+  mantiene el listener anterior en vez de dejar al usuario sin servicio.
+
+**Ofuscación (lo que sí está en nuestra mano)**
+
+- **Se eliminan las cabeceras de identidad del cliente** al reenviar HTTP:
+  `X-Forwarded-For`, `X-Real-IP`, `Via`, `Forwarded`, `Client-IP`, `True-Client-IP`,
+  `CF-Connecting-IP`. Un cliente no debe poder estampar su propia IP ni su cadena de proxies en
+  peticiones que salen por el router: eso lo delataría igual que si hubiese ido directo.
+- Con el Cliente VPN o el proxy, el paquete lo origina un socket del propio proceso DirectRouter,
+  así que **el TTL de salida es el del teléfono** y no se arrastra el del cliente. Esa es la
+  diferencia observable frente al reenvío por kernel del tethering.
+- Límites honestos: el proxy `CONNECT` es opaco para el operador, pero el SNI, el fingerprint TLS,
+  el DNS y cualquier HTTP en claro siguen siendo visibles. Nada de esto garantiza saltarse la
+  política del operador; ver §2 y los términos de servicio.
+
 ## 3. Si se quiere la IP fija "de verdad"
 
 Camino recomendado si el objetivo es reproducibilidad de configuración (no ofuscación):
