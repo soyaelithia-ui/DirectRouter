@@ -77,7 +77,7 @@ class ClientVpnScreenTest {
             },
         )
 
-        composeRule.onNode(hasText("192.168.49.1")).performTextReplacement("192.168.97.1")
+        composeRule.onNodeWithText("192.168.49.1").performTextReplacement("192.168.97.1")
         composeRule.onNodeWithText("Guardar endpoint").performClick()
         composeRule.waitForIdle()
 
@@ -105,7 +105,7 @@ class ClientVpnScreenTest {
             probeState = ConnectionProbeState.Success(latencyMs = 12L, hostIp = "192.168.97.1"),
         )
 
-        composeRule.onNode(hasText("192.168.97.1", substring = true)).assertIsDisplayed()
+        composeRule.onNodeWithText("192.168.97.1", substring = true).assertIsDisplayed()
     }
 
     @Test

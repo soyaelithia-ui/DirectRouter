@@ -132,7 +132,7 @@ class HostScreenTest {
         )
 
         composeRule.onNodeWithText("Error de inicio").assertIsDisplayed()
-        composeRule.onNode(hasText("No se detectó ninguna interfaz de tethering"), substring = true)
+        composeRule.onNodeWithText("No se detectó ninguna interfaz de tethering", substring = true)
             .assertIsDisplayed()
     }
 
@@ -154,6 +154,6 @@ class HostScreenTest {
             ),
         )
         // The hero card renders without crashing on non-zero stats; connection count is shown.
-        composeRule.onNode(hasText("3", substring = true)).assertExists()
+        composeRule.onNodeWithText("3", substring = true).assertExists()
     }
 }
