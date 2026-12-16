@@ -24,6 +24,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # AGP 9.5 / compileSdk 37.2 needs these platforms present on the runner.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-37.2 build-tools;37.0.0'
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 

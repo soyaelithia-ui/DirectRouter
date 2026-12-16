@@ -74,7 +74,7 @@ Ideal cuando quieres que **todas las aplicaciones** del segundo Android (incluye
 1. Instala **DirectRouter** también en el segundo teléfono Android.
 2. Conecta el segundo teléfono a la red **Wi-Fi Direct** (o red del **Tethering Nativo**) del teléfono Router **sin configurar ningún proxy manual** en los ajustes Wi-Fi.
 3. Abre **DirectRouter** en el segundo teléfono y ve a la pestaña **Cliente VPN**.
-4. Verifica que el servidor apunte a la IP del router (`192.168.49.1` en Wi-Fi Direct o la IP local en Tethering Nativo) y el puerto configurado. Si activaste la autenticación en el Host, despliega **Autenticación del Proxy** e introduce el usuario y la contraseña.
+4. El campo **Host IP** puede dejarse como está: en Tethering Nativo la subred del hotspot cambia entre sesiones (`192.168.4x.1`, `10.x.x.1`…), así que DirectRouter **autodescubre el gateway** de la red a la que estás conectado y guarda la IP que responde. Sólo hay que revisar el puerto configurado. Si activaste la autenticación en el Host, despliega **Autenticación del Proxy** e introduce el usuario y la contraseña.
 5. Toca **Probar conexión** para confirmar el enlace SOCKS5 y luego **Conectar** aceptando el permiso de conexión VPN de Android. Todo el tráfico TCP, UDP, DNS (`mapdns`) e IPv6 quedará tunelizado mediante `hev-socks5-tunnel` con MTU 1500.
 
 ---
@@ -92,6 +92,7 @@ Ideal cuando quieres que **todas las aplicaciones** del segundo Android (incluye
 - **Seguridad reforzada:** enlace local seguro por interfaz, bloqueo Anti-SSRF en TCP/UDP, límite de conexiones concurrentes, autenticación opcional HTTP Basic / SOCKS5 RFC 1929 y sanitización de PAC.
 - **Alta concurrencia y tolerancia a redes dual-stack:** pool no bloqueante y conexión saliente multicandidato **IPv4/IPv6** con reintento automático entre direcciones resueltas.
 - **Código QR de conexión rápida:** genera un QR estándar de Wi-Fi para conectar clientes al instante en modo Wi-Fi Direct.
+- **Autodescubrimiento del host:** el cliente resuelve el gateway de la red a la que está conectado (o deduce el `.1` de su propia IP y prefijo) y valida el endpoint con un TCP connect, de modo que seguir conectando funciona aunque Android cambie la subred del hotspot entre sesiones. Detalle técnico en [`docs/tethering-fixed-ip.md`](docs/tethering-fixed-ip.md).
 - **Modo Cliente VPN integrado:** usa `hev-socks5-tunnel` con **`mapdns`**, **`requestNetwork`**, soporte **IPv6**, credenciales opcionales y **MTU 1500** para tunelizar todo el tráfico del dispositivo cliente sobre SOCKS5.
 - **Personalización, notificaciones y diagnóstico OEM:** temas Claro / Oscuro / Negro AMOLED / Material You, notificaciones configurables con modo privacidad y alertas, SSID/contraseña/banda (2.4 o 5 GHz en Android 10+) y diagnóstico de compatibilidad integrado.
 
@@ -109,8 +110,12 @@ Ideal cuando quieres que **todas las aplicaciones** del segundo Android (incluye
 ## Compilación Local
 
 ### Requisitos de compilación
-- **JDK 17**
-- **Android SDK** (`compileSdk 34` / API 34) con `ANDROID_HOME` configurado o `local.properties` apuntando a tu SDK.
+- **JDK 17** (AGP 9.5 también acepta JDK 21).
+- **Android SDK** con `platforms;android-37.2` y `build-tools;37.0.0`
+  (`compileSdk 37.2`, `targetSdk 36`), `ANDROID_HOME` configurado o `local.properties`
+  apuntando a tu SDK.
+- **Gradle 9.9.4**, descargado automáticamente por el wrapper.
+- Kotlin lo aporta el soporte integrado de AGP 9 (no hay plugin `kotlin-android` que aplicar).
 
 ### Comandos
 
