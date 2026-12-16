@@ -1,19 +1,26 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    // Kotlin compilation comes from AGP 9's built-in Kotlin support (no
+    // org.jetbrains.kotlin.android plugin); only the Compose compiler plugin
+    // is still declared explicitly.
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.directrouter.app"
-    compileSdk = 34
+    compileSdk = 37
+    // Current AndroidX/Compose artifacts require API 37 minor releases
+    // (e.g. Compose UI 1.13.x needs 37.1) to compile.
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.directrouter.app"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 3
-        versionName = "1.2.0"
+        // Play requires targetSdk 36 (Android 16). Targeting 37 would enforce the
+        // ACCESS_LOCAL_NETWORK runtime permission; that migration is tracked separately.
+        targetSdk = 36
+        versionCode = 4
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -36,12 +43,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        // hevtunnel:1.11.0 ships Kotlin 2.4.0 metadata; Kotlin sources only call it via HevTunnelBridge.java
-        freeCompilerArgs += "-Xskip-metadata-version-check"
-    }
-
     buildFeatures {
         compose = true
     }
@@ -54,36 +55,28 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+    // Frozen at 1.7.8 upstream: Material Icons were discontinued in favour of
+    // Material Symbols, but the extended icon set is still published.
     implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("com.google.zxing:core:3.5.4")
 
-    // Exclude transitive kotlin-stdlib (2.4.x in hevtunnel POM) so Kotlin 2.0.21 stdlib stays aligned
-    implementation("com.wgtunnel:hevtunnel:1.11.0") {
-        exclude(group = "org.jetbrains.kotlin")
-    }
+    implementation("com.wgtunnel:hevtunnel:1.14.8")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-}
-
-// com.wgtunnel:hevtunnel:1.11.0 declares minCompileSdk=37 in its AAR metadata despite only
-// shipping JNI wrappers (minSdk=26) with no API 35+ bytecode references; skip the metadata check
-// so builds succeed cleanly against compileSdk=34.
-tasks.matching { it.name.endsWith("AarMetadata") }.configureEach {
-    enabled = false
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
 }
