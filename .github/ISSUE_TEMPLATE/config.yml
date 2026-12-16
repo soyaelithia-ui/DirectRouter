@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Reportar vulnerabilidad de seguridad / Report a Security Vulnerability
+    url: https://github.com/soyaelithia-ui/DirectRouter/security/advisories/new
+    about: No publiques fallos de seguridad en issues públicos. Usa GitHub Security Advisories. / Please do not report security vulnerabilities publicly.
+  - name: Documentación y descargas / Documentation & Releases
+    url: https://github.com/soyaelithia-ui/DirectRouter/releases
+    about: Consulta guías de uso, notas de versión y APKs verificados. / View usage guides, release notes, and verified APKs.

@@ -1,5 +1,7 @@
 # DirectRouter
 
+**Idioma / Language:** Español | [English](README.en.md)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Open Source](https://img.shields.io/badge/Open%20Source-Public%20Repo-10B981.svg)](https://github.com/soyaelithia-ui/DirectRouter)
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84.svg)](#requisitos)
@@ -16,10 +18,18 @@ Descarga el APK listo para instalar desde la última versión publicada en GitHu
 👉 **[Descargar última versión (APK) — GitHub Releases](https://github.com/soyaelithia-ui/DirectRouter/releases/latest)**
 
 ### Pasos para instalar el APK en Android
-1. Abre el enlace anterior desde tu teléfono Android y descarga el archivo `DirectRouter-v1.3.0-debug.apk` en la sección **Assets**.
+1. Abre el enlace anterior desde tu teléfono Android y descarga el archivo `DirectRouter-v1.3.1-debug.apk` en la sección **Assets**.
 2. Toca el archivo descargado desde tus notificaciones o desde el gestor de archivos (**Descargas**).
 3. Si Android lo solicita, habilita **Instalar aplicaciones desconocidas** (*Ajustes → Seguridad / Aplicaciones → Instalar apps desconocidas* para tu navegador o gestor de archivos).
 4. Confirma tocando **Instalar** y luego abre **DirectRouter**.
+
+---
+
+## Novedades en v1.3.1
+
+- **Compatibilidad F-Droid / IzzyOnDroid y firma opcional:** deshabilitado el bloque `dependenciesInfo` en APK/AAB y añadida configuración opcional de firma release (`keystore.properties.example` y variables de entorno), junto con metadata Fastlane para `en-US` y `es-ES`.
+- **Hardening y recursos:** eliminada la contraseña inicial estática en `RouterSettings` en favor de generación aleatoria garantizada, unificado el idioma de los mensajes de diagnóstico del Cliente VPN y depurados los recursos de cadenas sin uso.
+- **CI y documentación:** añadido `lintDebug` y compilación `assembleRelease` al flujo de CI, documentación bilingüe (`README.en.md`), `CODE_OF_CONDUCT.md` y lista completa de las 10 cabeceras HTTP filtradas.
 
 ---
 
@@ -28,7 +38,7 @@ Descarga el APK listo para instalar desde la última versión publicada en GitHu
 - **Autodescubrimiento de host en Tethering Nativo:** en Tethering Nativo la subred del hotspot cambia entre sesiones (`192.168.4x.1`, `10.x.x.1`…). El Cliente VPN resuelve automáticamente el gateway de la red conectada (o deduce el `.1` a partir de su propia IP y prefijo) y valida cada candidato mediante conexión TCP antes de guardarlo, sin requerir IP fija manual.
 - **Reenlace automático del servidor proxy:** si Android cambia la subred del hotspot mientras el tethering está activo, el proxy abre el nuevo listener en el mismo puerto antes de cerrar el anterior, manteniendo el servicio operativo y conservando el contador de tráfico.
 - **Rendimiento TCP mejorado:** ajuste de buffers de socket a **256 KB** antes de conectar, junto con `TCP_NODELAY` y *keep-alive* en ambos extremos para reducir la latencia y evitar cuellos de botella por el límite por defecto.
-- **Privacidad en cabeceras HTTP:** se eliminan las cabeceras de identidad del cliente al reenviar peticiones HTTP (`X-Forwarded-For`, `X-Real-IP`, `Via`, `Forwarded`, `Client-IP`, `True-Client-IP`, `CF-Connecting-IP`). Además, el tráfico saliente del proxy y del Cliente VPN se origina en sockets del propio dispositivo, conservando el TTL del teléfono.
+- **Privacidad en cabeceras HTTP:** se eliminan las cabeceras de identidad del cliente al reenviar peticiones HTTP (`X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, `Forwarded`, `Via`, `Client-IP`, `X-Client-IP`, `True-Client-IP`, `CF-Connecting-IP`). Además, el tráfico saliente del proxy y del Cliente VPN se origina en sockets del propio dispositivo, conservando el TTL del teléfono.
 - **Estabilidad y compatibilidad:** corregida una condición de carrera al cerrar conexiones activas durante la detención o el reenlace automático del proxy, actualizado el SDK objetivo a **Android 16 (`targetSdk 36`)** y actualizado el motor **`hev-socks5-tunnel` (`1.14.8`)**.
 
 ---
@@ -130,8 +140,8 @@ Ideal cuando quieres que **todas las aplicaciones** del segundo Android (incluye
 git clone https://github.com/soyaelithia-ui/DirectRouter.git
 cd DirectRouter
 
-# Ejecutar pruebas unitarias y compilar el APK debug
-./gradlew testDebugUnitTest assembleDebug
+# Ejecutar pruebas unitarias, lint y compilar el APK debug
+./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
 El APK generado quedará en:
@@ -148,6 +158,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 - 📄 **Licencia:** [LICENSE](LICENSE) (MIT License)
 - 🤝 **Cómo contribuir:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- 📜 **Código de conducta:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - 🔐 **Política de seguridad:** [SECURITY.md](SECURITY.md)
 - 🐛 **Reportar errores o proponer mejoras:** [GitHub Issues](https://github.com/soyaelithia-ui/DirectRouter/issues)
 

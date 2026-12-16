@@ -36,7 +36,7 @@ DirectRouter está diseñado para compartir conexión localmente sin requerir ro
 7. **Privacidad en notificaciones:**
    - Modo privacidad opcional (`VISIBILITY_SECRET`) que oculta SSID e IP en la barra de estado y en la pantalla bloqueada.
 8. **Limpieza de cabeceras de identidad HTTP (`v1.3.0+`):**
-   - Al reenviar tráfico HTTP se eliminan las cabeceras `X-Forwarded-For`, `X-Real-IP`, `Via`, `Forwarded`, `Client-IP`, `True-Client-IP` y `CF-Connecting-IP` para no exponer la dirección privada ni la cadena de proxy del dispositivo cliente.
+   - Al reenviar tráfico HTTP se eliminan las cabeceras `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, `Forwarded`, `Via`, `Client-IP`, `X-Client-IP`, `True-Client-IP` y `CF-Connecting-IP` para no exponer la dirección privada ni la cadena de proxy del dispositivo cliente.
 
 ---
 

@@ -83,7 +83,7 @@ sin intervención manual y sin tocar el sistema.
 
 ## 2. Fijar la IP no ofusca el consumo
 
-Aquí conviene separar dos cosas que la intuición mezcla:
+Conviene distinguir dos mecanismos independientes:
 
 **a) El marcado de "esto es tethering" no depende de la IP.** El host reenvía paquetes entre `ap0`
 y `rmnet` con reglas de enrutamiento/BPF del módulo `Tethering`; el operador no ve el
@@ -98,7 +98,7 @@ por el kernel: los origina un socket del propio proceso DirectRouter. Eso elimin
 porque el paquete nace con el TTL del teléfono y no arrastra el del cliente. Es la palanca técnica
 real para que el tráfico se parezca al de una app del propio móvil, y la app ya la ofrece.
 
-Matices que no conviene vender de más:
+Limitaciones técnicas a considerar:
 
 - `CONNECT` (HTTPS) es opaco para el operador, pero HTTP en claro, SNI, DNS y el fingerprint TLS
   siguen siendo visibles; el proxy no los disfraza.
@@ -135,9 +135,9 @@ Sin root no es posible modificar cómo el kernel o el operador gestionan el NAT 
 **Privacidad en cabeceras y origen de tráfico**
 
 - **Eliminación de cabeceras de identidad del cliente** al reenviar HTTP:
-  `X-Forwarded-For`, `X-Real-IP`, `Via`, `Forwarded`, `Client-IP`, `True-Client-IP`,
-  `CF-Connecting-IP`. Esto evita exponer la IP privada del cliente o cadenas de proxy en
-  peticiones salientes.
+  `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, `Forwarded`, `Via`,
+  `Client-IP`, `X-Client-IP`, `True-Client-IP`, `CF-Connecting-IP`. Esto evita exponer la IP
+  privada del cliente o cadenas de proxy en peticiones salientes.
 - Con el Cliente VPN o el proxy, el paquete lo origina un socket del propio proceso DirectRouter,
   por lo que **el TTL de salida es el del teléfono** y no arrastra el del cliente, a diferencia del
   reenvío directo por kernel del tethering.
@@ -145,11 +145,13 @@ Sin root no es posible modificar cómo el kernel o el operador gestionan el NAT 
   tráfico HTTP sin cifrar siguen siendo observables. Ninguna de estas medidas garantiza evadir
   políticas de operador; ver §2 y los términos de servicio.
 
-## 4. Si se quiere la IP fija "de verdad"
+---
+
+## 4. Alternativas cuando se requiere una IP fija estricta
 
 Camino recomendado si el objetivo es reproducibilidad de configuración (no ofuscación):
 
-1. **Documentar la IP de cada sesión** — ya está: la UI del host muestra IP, interfaz y URL PAC;
+1. **Documentar la IP de cada sesión** — comportamiento ya integrado: la UI del host muestra IP, interfaz y URL PAC;
    el cliente la autodescubre.
 2. **Fijarla en el cliente, no en el host** — `BindMode.SPECIFIC_IP` ya permite anclar el proxy del
    host a una IP concreta *si esa IP está activa*; en tethering nativo no se puede forzar que el

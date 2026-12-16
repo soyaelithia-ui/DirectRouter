@@ -22,8 +22,8 @@ Thank you for your interest in contributing to **DirectRouter**! This is an open
 git clone https://github.com/<tu-usuario>/DirectRouter.git
 cd DirectRouter
 
-# Ejecutar todas las pruebas unitarias / Run all unit tests
-./gradlew testDebugUnitTest
+# Ejecutar todas las pruebas unitarias y lint / Run all unit tests and lint
+./gradlew testDebugUnitTest lintDebug
 
 # Compilar el APK debug / Build the debug APK
 ./gradlew assembleDebug
@@ -65,9 +65,9 @@ app/src/main/java/com/directrouter/app/
    git checkout -b fix/correccion-proxy
    ```
 2. Realiza cambios enfocados y commits claros (por ejemplo, estilo Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`).
-3. Verifica localmente que las pruebas y la compilación pasan sin errores:
+3. Verifica localmente que las pruebas, lint y la compilación pasan sin errores:
    ```bash
-   ./gradlew testDebugUnitTest assembleDebug
+   ./gradlew testDebugUnitTest lintDebug assembleDebug
    ```
 4. Abre un **Pull Request** hacia `main` explicando:
    - Qué problema resuelve o qué mejora aporta.
@@ -81,3 +81,4 @@ app/src/main/java/com/directrouter/app/
 - **Errores / Bugs:** abre un issue usando la [plantilla de reporte de error](.github/ISSUE_TEMPLATE/bug_report.md) indicando versión de Android, fabricante/OEM y modo usado (`Wi-Fi Direct`, `Tethering Nativo` o `Cliente VPN`).
 - **Propuestas / Features:** usa la [plantilla de solicitud de función](.github/ISSUE_TEMPLATE/feature_request.md).
 - **Vulnerabilidades de seguridad:** **no** abras un issue público; sigue las instrucciones de [SECURITY.md](SECURITY.md).
+- **Código de conducta / Code of Conduct:** consulta [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
