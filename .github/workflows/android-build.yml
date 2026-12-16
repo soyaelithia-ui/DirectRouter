@@ -45,6 +45,7 @@ jobs:
           path: |
             app/build/reports/tests/testDebugUnitTest
             app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.sarif
             app/build/reports/lint-results-debug.xml
           if-no-files-found: ignore
 

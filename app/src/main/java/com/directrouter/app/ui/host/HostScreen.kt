@@ -1473,6 +1473,7 @@ private fun CredentialsCard(
             } else {
                 FilledTonalButton(
                     onClick = onShowQr,
+                    enabled = passphrase.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.small,
                 ) {
@@ -2167,10 +2168,18 @@ private fun WifiQrCodeDialog(
     onDismiss: () -> Unit,
 ) {
     val payload = remember(ssid, passphrase) {
-        ValidationUtils.buildWifiQrPayload(ssid, passphrase)
+        if (passphrase.isBlank()) {
+            ""
+        } else {
+            ValidationUtils.buildWifiQrPayload(ssid, passphrase)
+        }
     }
     val qrBitmap = remember(payload) {
-        QrCodeGenerator.generateQrBitmap(payload, sizePx = 600)
+        if (payload.isBlank()) {
+            null
+        } else {
+            QrCodeGenerator.generateQrBitmap(payload, sizePx = 600)
+        }
     }
 
     AlertDialog(

@@ -21,9 +21,9 @@ fun signingValue(vararg envNames: String, propName: String): String? {
     return keystoreProperties.getProperty(propName)?.takeIf { it.isNotEmpty() }
 }
 
-val releaseStorePath = signingValue("DIRECTROUTER_KEYSTORE_PATH", "KEYSTORE_PATH", "KEYSTORE_FILE", propName = "storeFile")
+val releaseStorePath = signingValue("DIRECTROUTER_KEYSTORE_PATH", "KEYSTORE_PATH", "KEYSTORE_FILE", propName = "storeFile")?.trim()?.takeIf { it.isNotEmpty() }
 val releaseStorePassword = signingValue("DIRECTROUTER_KEYSTORE_PASSWORD", "KEYSTORE_PASSWORD", propName = "storePassword")
-val releaseKeyAlias = signingValue("DIRECTROUTER_KEY_ALIAS", "KEY_ALIAS", propName = "keyAlias")
+val releaseKeyAlias = signingValue("DIRECTROUTER_KEY_ALIAS", "KEY_ALIAS", propName = "keyAlias")?.trim()?.takeIf { it.isNotEmpty() }
 val releaseKeyPassword = signingValue("DIRECTROUTER_KEY_PASSWORD", "KEY_PASSWORD", propName = "keyPassword")
 val releaseStoreFile = releaseStorePath?.let { rootProject.file(it) }
 val hasReleaseSigning = releaseStoreFile != null &&

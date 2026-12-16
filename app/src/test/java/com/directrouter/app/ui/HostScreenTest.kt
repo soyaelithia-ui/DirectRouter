@@ -1,13 +1,17 @@
 package com.directrouter.app.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import com.directrouter.app.data.AppThemeMode
 import com.directrouter.app.data.HostShareMode
@@ -157,5 +161,36 @@ class HostScreenTest {
         composeRule.onAllNodesWithText("Conexiones activas", substring = true)
             .onFirst()
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun wifiDirect_blankPassphrase_disablesQrButtonAndShowsGeneratingPlaceholder() {
+        renderHost(
+            state = HostServiceState(status = ServiceStatus.STOPPED),
+            settings = RouterSettings(hostShareMode = HostShareMode.WIFI_DIRECT, passphrase = ""),
+        )
+
+        composeRule.onNodeWithText("Mostrar código QR Wi-Fi")
+            .performScrollTo()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Mostrar u ocultar")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithText("Generando…").assertIsDisplayed()
+    }
+
+    @Test
+    fun wifiDirect_validPassphrase_enablesQrButton() {
+        renderHost(
+            state = HostServiceState(status = ServiceStatus.STOPPED),
+            settings = RouterSettings(
+                hostShareMode = HostShareMode.WIFI_DIRECT,
+                passphrase = "ValidPass#2026",
+            ),
+        )
+
+        composeRule.onNodeWithText("Mostrar código QR Wi-Fi")
+            .performScrollTo()
+            .assertIsEnabled()
     }
 }

@@ -71,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -79,6 +80,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.directrouter.app.ConnectionProbeState
+import com.directrouter.app.R
 import com.directrouter.app.client.ClientVpnState
 import com.directrouter.app.data.RouterSettings
 import com.directrouter.app.data.ValidationUtils
@@ -776,11 +778,20 @@ private fun ProbeResultBanner(probeState: ConnectionProbeState) {
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(18.dp),
                     )
-                    Text(
-                        text = tr(
+                    val unreachableFallback = stringResource(R.string.probe_host_unreachable)
+                    val failureText = if (
+                        !probeState.includeUnreachablePrefix ||
+                        probeState.message.equals(unreachableFallback, ignoreCase = true)
+                    ) {
+                        probeState.message
+                    } else {
+                        tr(
                             "Sin respuesta del Host: ${probeState.message}",
                             "Host unreachable: ${probeState.message}",
-                        ),
+                        )
+                    }
+                    Text(
+                        text = failureText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )

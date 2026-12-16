@@ -11,7 +11,7 @@ Como contribuyentes y mantenedores de **DirectRouter**, nos comprometemos a hace
 Ejemplos de comportamiento que contribuyen a crear un ambiente positivo:
 - Usar un lenguaje acogedor e inclusivo.
 - Respetar distintos puntos de vista y experiencias.
-- Aceptar constructivamente las críticas constructivas.
+- Aceptar con respeto las críticas constructivas.
 - Enfocarse en lo que es mejor para la comunidad y el proyecto.
 - Mostrar empatía hacia otros miembros de la comunidad.
 

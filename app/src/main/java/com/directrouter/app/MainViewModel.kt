@@ -40,7 +40,10 @@ sealed interface ConnectionProbeState {
     data object Idle : ConnectionProbeState
     data object Probing : ConnectionProbeState
     data class Success(val latencyMs: Long, val hostIp: String? = null) : ConnectionProbeState
-    data class Failure(val message: String) : ConnectionProbeState
+    data class Failure(
+        val message: String,
+        val includeUnreachablePrefix: Boolean = true,
+    ) : ConnectionProbeState
 }
 
 class MainViewModel(
@@ -128,7 +131,8 @@ class MainViewModel(
         val cleanIp = hostIp.trim()
         if (!ValidationUtils.isValidHostIp(cleanIp) || !ValidationUtils.isValidPort(hostPort)) {
             _probeState.value = ConnectionProbeState.Failure(
-                appContext.getString(R.string.probe_invalid_endpoint),
+                message = appContext.getString(R.string.probe_invalid_endpoint),
+                includeUnreachablePrefix = false,
             )
             return
         }
@@ -161,11 +165,16 @@ class MainViewModel(
             _probeState.value = if (discovered != null) {
                 ConnectionProbeState.Success(discovered, reportedIp)
             } else {
-                ConnectionProbeState.Failure(
-                    result.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
-                        ?: result.exceptionOrNull()?.javaClass?.simpleName
-                        ?: appContext.getString(R.string.probe_host_unreachable),
-                )
+                val detail = result.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: result.exceptionOrNull()?.javaClass?.simpleName
+                if (detail != null) {
+                    ConnectionProbeState.Failure(detail, includeUnreachablePrefix = true)
+                } else {
+                    ConnectionProbeState.Failure(
+                        message = appContext.getString(R.string.probe_host_unreachable),
+                        includeUnreachablePrefix = false,
+                    )
+                }
             }
         }
     }

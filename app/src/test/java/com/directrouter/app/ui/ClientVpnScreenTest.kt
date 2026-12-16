@@ -2,10 +2,13 @@ package com.directrouter.app.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import com.directrouter.app.ConnectionProbeState
 import com.directrouter.app.client.ClientVpnState
@@ -141,5 +144,47 @@ class ClientVpnScreenTest {
             listOf("Verifica la IP del Host y el Puerto (1024–65535)."),
             messages,
         )
+    }
+
+    @Test
+    fun probeFailure_invalidEndpoint_showsMessageWithoutUnreachablePrefix() {
+        renderClient(
+            probeState = ConnectionProbeState.Failure(
+                message = "IP o puerto inválido",
+                includeUnreachablePrefix = false,
+            ),
+        )
+
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("IP o puerto inválido"))
+        composeRule.onNodeWithText("IP o puerto inválido").assertIsDisplayed()
+    }
+
+    @Test
+    fun probeFailure_defaultUnreachableMessage_doesNotDuplicatePrefix() {
+        renderClient(
+            probeState = ConnectionProbeState.Failure(
+                message = "No se pudo alcanzar el host",
+                includeUnreachablePrefix = true,
+            ),
+        )
+
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("No se pudo alcanzar el host"))
+        composeRule.onNodeWithText("No se pudo alcanzar el host").assertIsDisplayed()
+    }
+
+    @Test
+    fun probeFailure_exceptionDetail_prependsHostUnreachablePrefix() {
+        renderClient(
+            probeState = ConnectionProbeState.Failure(
+                message = "Connection refused",
+                includeUnreachablePrefix = true,
+            ),
+        )
+
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Sin respuesta del Host: Connection refused"))
+        composeRule.onNodeWithText("Sin respuesta del Host: Connection refused").assertIsDisplayed()
     }
 }
