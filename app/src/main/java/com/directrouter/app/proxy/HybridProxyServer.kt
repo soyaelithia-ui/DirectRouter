@@ -283,8 +283,7 @@ class HybridProxyServer(
     ) {
         statsTracker.onConnectionOpened()
         try {
-            clientSocket.tcpNoDelay = true
-            clientSocket.keepAlive = true
+            ProxySocketTuning.tuneConnected(clientSocket)
             clientSocket.soTimeout = HANDSHAKE_TIMEOUT_MS
 
             val pushbackIn = PushbackInputStream(clientSocket.getInputStream(), PUSHBACK_BUFFER_SIZE)
