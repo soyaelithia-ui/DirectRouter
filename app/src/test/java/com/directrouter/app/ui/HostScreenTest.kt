@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.hasScrollAction
@@ -160,6 +162,10 @@ class HostScreenTest {
         // list itself until the stats card exists.
         composeRule.onNode(hasScrollAction())
             .performScrollToNode(hasText("Conexiones activas", substring = true))
-        composeRule.onNodeWithText("Conexiones activas", substring = true).assertIsDisplayed()
+        // "Conexiones activas" appears in both the metric tile subtitle and the footer, so
+        // assert on the list of matches rather than a single node.
+        composeRule.onAllNodesWithText("Conexiones activas", substring = true)
+            .onFirst()
+            .assertIsDisplayed()
     }
 }
