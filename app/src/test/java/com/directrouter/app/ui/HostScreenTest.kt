@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config
  * callbacks, which is where a tethering regression would show up first.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
+@Config(sdk = [34], qualifiers = "es-rES-w411dp-h891dp-xhdpi")
 class HostScreenTest {
 
     @get:Rule
