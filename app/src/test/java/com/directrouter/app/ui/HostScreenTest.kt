@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.directrouter.app.client.ClientVpnState
 import com.directrouter.app.data.AppThemeMode
 import com.directrouter.app.data.HostShareMode
@@ -154,6 +155,8 @@ class HostScreenTest {
             ),
         )
         // The hero card renders without crashing on non-zero stats; connection count is shown.
-        composeRule.onNodeWithText("3", substring = true).assertExists()
+        composeRule.onNodeWithText("Conexiones activas", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }

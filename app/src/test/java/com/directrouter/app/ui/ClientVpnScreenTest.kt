@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import com.directrouter.app.ConnectionProbeState
 import com.directrouter.app.client.ClientVpnState
@@ -78,7 +79,7 @@ class ClientVpnScreenTest {
         )
 
         composeRule.onNodeWithText("192.168.49.1").performTextReplacement("192.168.97.1")
-        composeRule.onNodeWithText("Guardar endpoint").performClick()
+        composeRule.onNodeWithText("Guardar").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertEquals("192.168.97.1", savedIp)
