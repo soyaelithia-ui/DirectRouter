@@ -22,3 +22,8 @@ Describe cómo te gustaría que funcionara esta característica en DirectRouter.
 
 ## Contexto adicional / Additional Context
 Indica si aplica a algún dispositivo, fabricante/OEM o versión específica de Android, así como alternativas que hayas considerado.
+
+## Evidencia técnica / Technical Evidence
+- Commit SHA y enlaces a archivos o líneas afectados (si aplica) / Commit SHA and affected file or line links (if applicable):
+- Comportamiento actual y evidencia / Current behavior and evidence:
+- Criterio de aceptación verificable / Verifiable acceptance criterion:

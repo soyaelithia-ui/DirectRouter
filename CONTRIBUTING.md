@@ -96,3 +96,9 @@ app/src/main/java/com/directrouter/app/
 ### File naming
 
 Use PascalCase for Kotlin, snake_case for Android resources, and lowercase kebab-case for documents under `docs/`. Preserve public identifiers and update all references when renaming files. Keep behavior changes separate from naming-only changes.
+
+## Referencia técnica / Technical reference
+
+Consulta [AGENTS.md](AGENTS.md) antes de una tarea automatizada y el [mapa de arquitectura](docs/architecture.md) para localizar módulos, contratos y pruebas. Los cambios de nomenclatura o documentación deben conservar el comportamiento y los hallazgos funcionales deben registrarse por separado.
+
+Use [AGENTS.md](AGENTS.md) for automated tasks and the [architecture map](docs/architecture.md) to locate modules, contracts, and tests. Keep naming or documentation changes behavior-preserving; track functional findings separately.
