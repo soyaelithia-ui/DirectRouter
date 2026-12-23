@@ -123,3 +123,7 @@ For optional signed release builds, copy `keystore.properties.example` to `keyst
 - **[hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel)** and **[wgtunnel/core (`com.wgtunnel:hevtunnel`)](https://github.com/wgtunnel/core)** — MIT License
 - **[ZXing (`com.google.zxing:core`)](https://github.com/zxing/zxing)** — Apache 2.0 License
 - **[AndroidX / Jetpack Compose](https://developer.android.com/jetpack/compose)** and **[Kotlin / Coroutines](https://kotlinlang.org/)** — Apache 2.0 License
+
+## Technical documentation
+
+- [Documentation index (Spanish)](docs/README.md)

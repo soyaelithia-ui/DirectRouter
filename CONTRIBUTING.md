@@ -82,3 +82,17 @@ app/src/main/java/com/directrouter/app/
 - **Propuestas / Features:** usa la [plantilla de solicitud de función](.github/ISSUE_TEMPLATE/feature_request.md).
 - **Vulnerabilidades de seguridad:** **no** abras un issue público; sigue las instrucciones de [SECURITY.md](SECURITY.md).
 - **Código de conducta / Code of Conduct:** consulta [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+---
+
+## Convenciones de archivos
+
+- Kotlin: `PascalCase.kt` para tipos principales y archivos con declaraciones relacionadas; recursos Android en `snake_case`.
+- No renombres clases, recursos, identificadores o rutas públicas por motivos estéticos.
+- Documentación en `docs/`, en minúsculas y con guiones (por ejemplo, `architecture.md`). Conserva los archivos raíz convencionales como `README.md` y `CONTRIBUTING.md`.
+- Los nombres deben ser breves, descriptivos y consistentes con el lenguaje; evita nombres de fases, fechas o tareas históricas si no aportan significado.
+- Al renombrar, actualiza enlaces, imports, scripts y referencias de CI; verifica que las pruebas existentes sigan ejecutándose. Separa las correcciones funcionales de los cambios de nombres.
+
+### File naming
+
+Use PascalCase for Kotlin, snake_case for Android resources, and lowercase kebab-case for documents under `docs/`. Preserve public identifiers and update all references when renaming files. Keep behavior changes separate from naming-only changes.

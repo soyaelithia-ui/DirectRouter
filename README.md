@@ -167,3 +167,7 @@ DirectRouter utiliza y agradece a los siguientes proyectos de código abierto:
 - **[hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel)** y sus bindings JNI Android **[wgtunnel/core (`com.wgtunnel:hevtunnel`)](https://github.com/wgtunnel/core)** — Licencia MIT
 - **[ZXing (`com.google.zxing:core`)](https://github.com/zxing/zxing)** — Licencia Apache 2.0
 - **[AndroidX / Jetpack Compose](https://developer.android.com/jetpack/compose)** y **[Kotlin / Coroutines](https://kotlinlang.org/)** — Licencia Apache 2.0
+
+## Documentación técnica
+
+- [Índice de documentación](docs/README.md)
