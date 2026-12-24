@@ -19,11 +19,9 @@ import com.directrouter.app.data.RouterSettings
 import com.directrouter.app.data.SettingsRepository
 import com.directrouter.app.data.ValidationUtils
 import com.directrouter.app.data.WifiBand
-import com.directrouter.app.host.DetectedInterface
 import com.directrouter.app.host.HostRouterService
 import com.directrouter.app.host.HostServiceState
 import com.directrouter.app.host.HostStateHolder
-import com.directrouter.app.host.NetworkInterfaceScanner
 import java.net.InetSocketAddress
 import java.net.Socket
 import kotlinx.coroutines.Dispatchers
@@ -128,17 +126,6 @@ class MainViewModel(
         return true
     }
 
-    /**
-     * Finds the router on the network we are joined to when the configured endpoint does not
-     * answer, so the client survives the hotspot subnet rotating between sessions.
-     */
-    fun discoverHostEndpoint(hostPort: Int): RouterEndpointDiscovery.ReachableHost? {
-        if (!ValidationUtils.isValidPort(hostPort)) return null
-        val remembered = settings.value.clientHostIp
-        val candidates = RouterEndpointDiscovery.resolveCandidates(appContext, remembered)
-        return RouterEndpointDiscovery.findReachableHost(candidates, hostPort)
-    }
-
     fun probeHostConnection(hostIp: String, hostPort: Int) {
         val cleanIp = hostIp.trim()
         if (!ValidationUtils.isValidHostIp(cleanIp) || !ValidationUtils.isValidPort(hostPort)) {
@@ -215,14 +202,6 @@ class MainViewModel(
     fun clearProbeState() {
         probeJob?.cancel()
         _probeState.value = ConnectionProbeState.Idle
-    }
-
-    fun getActiveLocalInterfaces(): List<DetectedInterface> {
-        return NetworkInterfaceScanner.scanTetheringIps()
-    }
-
-    fun isActiveLocalIp(ip: String): Boolean {
-        return NetworkInterfaceScanner.isActiveLocalIpv4(ip.trim())
     }
 
     fun updateHostShareMode(mode: HostShareMode) {
