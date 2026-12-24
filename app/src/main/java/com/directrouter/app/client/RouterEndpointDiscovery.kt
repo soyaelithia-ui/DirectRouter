@@ -49,22 +49,30 @@ object RouterEndpointDiscovery {
 
     /**
      * Host address of the gateway implied by [localIp] and [prefixLength], assuming the
-     * "x.x.x.1" convention used by Android tethering. Returns null when the prefix is wider
-     * than /16, which would make the guess meaningless.
+     * "x.y.z.1" convention for /24–/30 and "x.y.1.1" for /16–/23 used by Android tethering.
+     * Returns null when the prefix is outside /16–/30 (including /31 and /32), when the
+     * derived candidate falls outside the local CIDR, or when it equals [localIp].
      */
     fun sameSubnetHost(localIp: String?, prefixLength: Int?): String? {
         val ip = localIp?.trim().orEmpty()
         if (!ValidationUtils.isStrictIpv4(ip)) return null
         val prefix = prefixLength ?: return null
-        if (prefix < 16 || prefix > 32) return null
+        if (prefix !in 16..30) return null
+        val ipBits = ipv4ToInt(ip) ?: return null
+        val octet0 = (ipBits ushr 24) and 0xFF
+        val octet1 = (ipBits ushr 16) and 0xFF
+        val octet2 = if (prefix >= 24) (ipBits ushr 8) and 0xFF else 1
+        val candidate = "$octet0.$octet1.$octet2.1"
+        if (candidate == ip) return null
+        val candidateBits = ipv4ToInt(candidate) ?: return null
+        val mask = (-1) shl (32 - prefix)
+        return candidate.takeIf { (candidateBits and mask) == (ipBits and mask) }
+    }
+
+    private fun ipv4ToInt(ip: String): Int? {
         val octets = ip.split(".").mapNotNull { it.toIntOrNull() }
         if (octets.size != 4 || octets.any { it !in 0..255 }) return null
-        val hostOctets = when {
-            prefix >= 24 -> intArrayOf(octets[0], octets[1], octets[2], 1)
-            else -> intArrayOf(octets[0], octets[1], 1, 1)
-        }
-        val candidate = hostOctets.joinToString(".")
-        return candidate.takeIf { it != ip }
+        return (octets[0] shl 24) or (octets[1] shl 16) or (octets[2] shl 8) or octets[3]
     }
 
     private fun addIfValid(target: MutableSet<String>, ip: String) {

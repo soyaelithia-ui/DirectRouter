@@ -70,8 +70,10 @@ Como la IP del host es impredecible pero **siempre es el gateway de la red del c
 `RouterEndpointDiscovery` resuelve el endpoint en el momento de conectar:
 
 1. Si `LinkProperties` del cliente expone la ruta por defecto, usa ese gateway.
-2. Si no (típico en Wi-Fi Direct y en algunos OEM), deriva el `.1` de la propia IP y el prefijo
-   (`x.y.z.1` para `/24` o más, `x.y.1.1` para `/16`).
+2. Si no (típico en Wi-Fi Direct y en algunos OEM), deriva el candidato de la propia IP y el
+   prefijo (`x.y.z.1` para `/24–/30`, `x.y.1.1` para `/16–/23`), verifica que pertenezca al mismo
+   CIDR y que no coincida con la propia IP, y no devuelve candidato si queda fuera de la subred o
+   para prefijos fuera de `/16–/30` (incluidos `/31` y `/32`).
 3. Si no, prueba la IP recordada y los valores por defecto documentados
    (`192.168.49.1`, `192.168.43.1`, `192.168.42.1`).
 4. Valida cada candidato con un TCP connect al puerto del proxy y **guarda** el que responde.
