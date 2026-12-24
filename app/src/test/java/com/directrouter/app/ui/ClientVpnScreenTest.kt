@@ -112,6 +112,36 @@ class ClientVpnScreenTest {
     }
 
     @Test
+    fun probeSuccessBanner_unsavedHost_omitsEndpointSavedText() {
+        renderClient(
+            probeState = ConnectionProbeState.Success(
+                latencyMs = 12L,
+                hostIp = "192.168.97.1",
+                saved = false,
+            ),
+        )
+
+        composeRule.onNodeWithText("Proxy alcanzable en 192.168.97.1 (12 ms).")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Endpoint guardado", substring = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun probeSuccessBanner_savedHost_showsEndpointSavedText() {
+        renderClient(
+            probeState = ConnectionProbeState.Success(
+                latencyMs = 12L,
+                hostIp = "192.168.97.1",
+                saved = true,
+            ),
+        )
+
+        composeRule.onNodeWithText("Proxy alcanzable en 192.168.97.1 (12 ms). Endpoint guardado.")
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun runningClient_showsDisconnectAndUptime() {
         renderClient(
             clientState = ClientVpnState(

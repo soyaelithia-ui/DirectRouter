@@ -83,14 +83,19 @@ class SettingsRepository(context: Context) {
         }
     }
 
-    suspend fun updateClientEndpoint(ip: String, port: Int) {
+    suspend fun updateClientEndpoint(ip: String, port: Int): Boolean {
         val trimmedIp = ip.trim()
         if (!ValidationUtils.isValidHostIp(trimmedIp) || !ValidationUtils.isValidPort(port)) {
-            return
+            return false
         }
-        dataStore.edit { prefs ->
-            prefs[KEY_CLIENT_HOST_IP] = trimmedIp
-            prefs[KEY_CLIENT_HOST_PORT] = port
+        return try {
+            dataStore.edit { prefs ->
+                prefs[KEY_CLIENT_HOST_IP] = trimmedIp
+                prefs[KEY_CLIENT_HOST_PORT] = port
+            }
+            true
+        } catch (_: IOException) {
+            false
         }
     }
 

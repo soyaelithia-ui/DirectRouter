@@ -743,13 +743,16 @@ private fun ProbeResultBanner(probeState: ConnectionProbeState) {
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = if (probeState.hostIp != null) {
-                            tr(
+                        text = when {
+                            probeState.hostIp != null && probeState.saved -> tr(
                                 "Proxy alcanzable en ${probeState.hostIp} (${probeState.latencyMs} ms). Endpoint guardado.",
                                 "Proxy reachable at ${probeState.hostIp} (${probeState.latencyMs} ms). Endpoint saved.",
                             )
-                        } else {
-                            tr(
+                            probeState.hostIp != null -> tr(
+                                "Proxy alcanzable en ${probeState.hostIp} (${probeState.latencyMs} ms).",
+                                "Proxy reachable at ${probeState.hostIp} (${probeState.latencyMs} ms).",
+                            )
+                            else -> tr(
                                 "Proxy alcanzable (${probeState.latencyMs} ms)",
                                 "Proxy reachable (${probeState.latencyMs} ms)",
                             )
