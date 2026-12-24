@@ -160,14 +160,6 @@ class SettingsRepository(context: Context) {
         }
     }
 
-    suspend fun updateProxyAuthUsername(username: String) {
-        val trimmed = username.trim()
-        if (!ValidationUtils.isValidProxyAuthCredential(trimmed)) return
-        dataStore.edit { prefs ->
-            prefs[KEY_PROXY_AUTH_USERNAME] = trimmed
-        }
-    }
-
     suspend fun updateProxyAuthPassword(password: String) {
         val trimmed = password.trim()
         if (trimmed.isNotEmpty() && !ValidationUtils.isValidProxyAuthCredential(trimmed)) return
@@ -186,22 +178,6 @@ class SettingsRepository(context: Context) {
             prefs[KEY_PROXY_AUTH_ENABLED] = enabled
             prefs[KEY_PROXY_AUTH_USERNAME] = trimmedUser
             prefs[KEY_PROXY_AUTH_PASSWORD] = trimmedPass
-        }
-    }
-
-    suspend fun updateClientAuthUsername(username: String) {
-        val trimmed = username.trim()
-        if (trimmed.isNotEmpty() && !ValidationUtils.isValidProxyAuthCredential(trimmed)) return
-        dataStore.edit { prefs ->
-            prefs[KEY_CLIENT_AUTH_USERNAME] = trimmed
-        }
-    }
-
-    suspend fun updateClientAuthPassword(password: String) {
-        val trimmed = password.trim()
-        if (trimmed.isNotEmpty() && !ValidationUtils.isValidProxyAuthCredential(trimmed)) return
-        dataStore.edit { prefs ->
-            prefs[KEY_CLIENT_AUTH_PASSWORD] = trimmed
         }
     }
 
@@ -249,24 +225,6 @@ class SettingsRepository(context: Context) {
     suspend fun updateNotifAlertVibrate(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_NOTIF_ALERT_VIBRATE] = enabled
-        }
-    }
-
-    suspend fun updateNotificationSettings(
-        showLiveSpeed: Boolean,
-        privacyMode: Boolean,
-        showStopAction: Boolean,
-        clientAlerts: Boolean,
-        alertSound: Boolean,
-        alertVibrate: Boolean,
-    ) {
-        dataStore.edit { prefs ->
-            prefs[KEY_NOTIF_SHOW_LIVE_SPEED] = showLiveSpeed
-            prefs[KEY_NOTIF_PRIVACY_MODE] = privacyMode
-            prefs[KEY_NOTIF_SHOW_STOP_ACTION] = showStopAction
-            prefs[KEY_NOTIF_CLIENT_ALERTS] = clientAlerts
-            prefs[KEY_NOTIF_ALERT_SOUND] = alertSound
-            prefs[KEY_NOTIF_ALERT_VIBRATE] = alertVibrate
         }
     }
 

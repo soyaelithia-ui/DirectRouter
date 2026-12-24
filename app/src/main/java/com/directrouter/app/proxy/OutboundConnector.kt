@@ -126,15 +126,6 @@ internal object OutboundConnector {
     }
 
     @Throws(UnknownHostException::class)
-    fun resolveFirst(host: String): InetAddress {
-        val candidates = resolveOrdered(host.trim())
-        if (candidates.isEmpty()) {
-            throw UnknownHostException(host)
-        }
-        return candidates.first()
-    }
-
-    @Throws(UnknownHostException::class)
     fun resolveOrdered(host: String): List<InetAddress> {
         val cacheKey = host.lowercase()
         val now = System.currentTimeMillis()
