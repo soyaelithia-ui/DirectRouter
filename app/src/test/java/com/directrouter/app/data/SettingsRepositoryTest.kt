@@ -1,6 +1,7 @@
 package com.directrouter.app.data
 
 import android.app.Application
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.directrouter.app.ConnectionProbeState
 import com.directrouter.app.MainViewModel
@@ -8,9 +9,8 @@ import com.directrouter.app.R
 import com.directrouter.app.client.RouterEndpointDiscovery
 import java.net.InetAddress
 import java.net.ServerSocket
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -18,6 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -51,6 +52,20 @@ class SettingsRepositoryTest {
         assertEquals(expected, viewModel.probeState.value)
     }
 
+    private suspend fun awaitProbeResult(viewModel: MainViewModel): ConnectionProbeState {
+        val deadlineNs = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < deadlineNs) {
+            shadowOf(Looper.getMainLooper()).idle()
+            val state = viewModel.probeState.value
+            if (state !is ConnectionProbeState.Idle && state !is ConnectionProbeState.Probing) {
+                return state
+            }
+            delay(10L)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        return viewModel.probeState.value
+    }
+
     @Test
     fun probeHostConnection_directSuccess_doesNotOverwriteEndpointAndMarksUnsaved() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
@@ -67,11 +82,7 @@ class SettingsRepositoryTest {
             )
 
             viewModel.probeHostConnection("127.0.0.1", server.localPort)
-            val result = withTimeout(5_000L) {
-                viewModel.probeState.first {
-                    it !is ConnectionProbeState.Idle && it !is ConnectionProbeState.Probing
-                }
-            }
+            val result = awaitProbeResult(viewModel)
 
             assertTrue(result is ConnectionProbeState.Success)
             val success = result as ConnectionProbeState.Success
@@ -101,11 +112,7 @@ class SettingsRepositoryTest {
         )
 
         viewModel.probeHostConnection("127.0.0.1", closedPort)
-        val result = withTimeout(5_000L) {
-            viewModel.probeState.first {
-                it !is ConnectionProbeState.Idle && it !is ConnectionProbeState.Probing
-            }
-        }
+        val result = awaitProbeResult(viewModel)
 
         assertEquals(
             ConnectionProbeState.Success(latencyMs = 15L, hostIp = discoveredIp, saved = true),
@@ -134,11 +141,7 @@ class SettingsRepositoryTest {
         )
 
         viewModel.probeHostConnection("127.0.0.1", closedPort)
-        val result = withTimeout(5_000L) {
-            viewModel.probeState.first {
-                it !is ConnectionProbeState.Idle && it !is ConnectionProbeState.Probing
-            }
-        }
+        val result = awaitProbeResult(viewModel)
 
         assertEquals(
             ConnectionProbeState.Success(latencyMs = 20L, hostIp = discoveredIp, saved = false),
