@@ -39,7 +39,11 @@ import kotlinx.coroutines.withContext
 sealed interface ConnectionProbeState {
     data object Idle : ConnectionProbeState
     data object Probing : ConnectionProbeState
-    data class Success(val latencyMs: Long, val hostIp: String? = null) : ConnectionProbeState
+    data class Success(
+        val latencyMs: Long,
+        val hostIp: String? = null,
+        val saved: Boolean = false,
+    ) : ConnectionProbeState
     data class Failure(
         val message: String,
         val includeUnreachablePrefix: Boolean = true,
@@ -49,6 +53,14 @@ sealed interface ConnectionProbeState {
 class MainViewModel(
     private val appContext: Context,
     private val settingsRepository: SettingsRepository,
+    private val fallbackProbe: suspend (String, Int) -> RouterEndpointDiscovery.ReachableHost? = { ip, port ->
+        withContext(Dispatchers.IO) {
+            runCatching {
+                RouterEndpointDiscovery.probeEndpoint(appContext, ip, port)
+            }.getOrNull()
+        }
+    },
+    private val persistClientEndpoint: suspend (String, Int) -> Boolean = settingsRepository::updateClientEndpoint,
 ) : ViewModel() {
 
     val settings: StateFlow<RouterSettings> = settingsRepository.settingsFlow.stateIn(
@@ -152,29 +164,34 @@ class MainViewModel(
                     ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                 }
             }
-            var reportedIp = cleanIp
-            val discovered = result.getOrNull() ?: withContext(Dispatchers.IO) {
-                runCatching {
-                    RouterEndpointDiscovery.probeEndpoint(appContext, cleanIp, hostPort)
-                }.getOrNull()?.let { found ->
-                    reportedIp = found.ip
-                    saveClientEndpoint(found.ip, hostPort)
-                    found.latencyMs
-                }
+            val directLatency = result.getOrNull()
+            if (directLatency != null) {
+                _probeState.value = ConnectionProbeState.Success(
+                    latencyMs = directLatency,
+                    hostIp = cleanIp,
+                    saved = false,
+                )
+                return@launch
             }
-            _probeState.value = if (discovered != null) {
-                ConnectionProbeState.Success(discovered, reportedIp)
+            val fallbackHost = fallbackProbe(cleanIp, hostPort)
+            if (fallbackHost != null) {
+                val persisted = persistClientEndpoint(fallbackHost.ip, hostPort)
+                _probeState.value = ConnectionProbeState.Success(
+                    latencyMs = fallbackHost.latencyMs,
+                    hostIp = fallbackHost.ip,
+                    saved = persisted,
+                )
+                return@launch
+            }
+            val detail = result.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: result.exceptionOrNull()?.javaClass?.simpleName
+            _probeState.value = if (detail != null) {
+                ConnectionProbeState.Failure(detail, includeUnreachablePrefix = true)
             } else {
-                val detail = result.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: result.exceptionOrNull()?.javaClass?.simpleName
-                if (detail != null) {
-                    ConnectionProbeState.Failure(detail, includeUnreachablePrefix = true)
-                } else {
-                    ConnectionProbeState.Failure(
-                        message = appContext.getString(R.string.probe_host_unreachable),
-                        includeUnreachablePrefix = false,
-                    )
-                }
+                ConnectionProbeState.Failure(
+                    message = appContext.getString(R.string.probe_host_unreachable),
+                    includeUnreachablePrefix = false,
+                )
             }
         }
     }
