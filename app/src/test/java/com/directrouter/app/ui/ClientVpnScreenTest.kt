@@ -18,8 +18,10 @@ import com.directrouter.app.host.ServiceStatus
 import com.directrouter.app.ui.client.ClientVpnScreen
 import com.directrouter.app.ui.theme.DirectRouterTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -36,7 +38,7 @@ class ClientVpnScreenTest {
         clientState: ClientVpnState = ClientVpnState(),
         settings: RouterSettings = RouterSettings(),
         probeState: ConnectionProbeState = ConnectionProbeState.Idle,
-        onSaveEndpoint: (String, Int) -> Boolean = { _, _ -> true },
+        onSaveEndpoint: suspend (String, Int) -> Boolean = { _, _ -> true },
         onProbe: (String, Int) -> Unit = { _, _ -> },
         onConnect: (String, Int) -> Unit = { _, _ -> },
         onUpdateAuth: (String, String) -> Unit = { _, _ -> },
@@ -72,12 +74,14 @@ class ClientVpnScreenTest {
     fun saveEndpoint_persistsEditedIpAndPort() {
         var savedIp: String? = null
         var savedPort: Int? = null
+        val messages = mutableListOf<String>()
         renderClient(
             onSaveEndpoint = { ip, port ->
                 savedIp = ip
                 savedPort = port
                 true
             },
+            onShowMessage = { messages += it },
         )
 
         composeRule.onNodeWithText("192.168.49.1").performTextReplacement("192.168.97.1")
@@ -86,6 +90,42 @@ class ClientVpnScreenTest {
 
         assertEquals("192.168.97.1", savedIp)
         assertEquals(8080, savedPort)
+        assertEquals(listOf("Servidor guardado"), messages)
+    }
+
+    @Test
+    fun saveEndpoint_delayedPersistence_waitsBeforeShowingSuccess() {
+        val saveDeferred = CompletableDeferred<Boolean>()
+        val messages = mutableListOf<String>()
+        renderClient(
+            onSaveEndpoint = { _, _ -> saveDeferred.await() },
+            onShowMessage = { messages += it },
+        )
+
+        composeRule.onNodeWithText("Guardar").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue("Success must not be displayed before persistence completes", messages.isEmpty())
+        composeRule.onNodeWithText("Guardar").assertIsNotEnabled()
+
+        saveDeferred.complete(true)
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("Servidor guardado"), messages)
+    }
+
+    @Test
+    fun saveEndpoint_persistenceFailure_showsFailureMessage() {
+        val messages = mutableListOf<String>()
+        renderClient(
+            onSaveEndpoint = { _, _ -> false },
+            onShowMessage = { messages += it },
+        )
+
+        composeRule.onNodeWithText("Guardar").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("No se pudo guardar el servidor"), messages)
     }
 
     @Test

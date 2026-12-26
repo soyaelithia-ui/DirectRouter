@@ -26,6 +26,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -115,15 +116,14 @@ class MainViewModel(
         DirectVpnService.disconnect(context.applicationContext)
     }
 
-    fun saveClientEndpoint(hostIp: String, hostPort: Int): Boolean {
+    suspend fun saveClientEndpoint(hostIp: String, hostPort: Int): Boolean {
         val cleanIp = hostIp.trim()
         if (!ValidationUtils.isValidHostIp(cleanIp) || !ValidationUtils.isValidPort(hostPort)) {
             return false
         }
-        viewModelScope.launch {
-            settingsRepository.updateClientEndpoint(cleanIp, hostPort)
-        }
-        return true
+        return viewModelScope.async {
+            persistClientEndpoint(cleanIp, hostPort)
+        }.await()
     }
 
     fun probeHostConnection(hostIp: String, hostPort: Int) {

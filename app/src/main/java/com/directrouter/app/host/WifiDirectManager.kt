@@ -120,7 +120,10 @@ class WifiDirectManager(
             return false
         }
 
-        if (wifiManager != null && !wifiManager.isWifiEnabled) {
+        val wifiEnabled = wifiManager?.let { manager ->
+            runCatching { manager.isWifiEnabled }.getOrDefault(true)
+        } ?: true
+        if (!wifiEnabled) {
             onError("El Wi-Fi está apagado. Enciende el Wi-Fi para iniciar Wi-Fi Direct.")
             return false
         }
@@ -178,6 +181,7 @@ class WifiDirectManager(
 
         if (result != RESULT_SUCCESS) {
             isActive.set(false)
+            unregisterReceiverSafely()
             val reason = formatP2pError(result)
             onError("No se pudo crear el grupo Wi-Fi Direct ($reason).")
             return false

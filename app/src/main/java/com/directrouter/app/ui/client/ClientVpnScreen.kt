@@ -64,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +90,7 @@ import com.directrouter.app.ui.theme.RouterStatusColors
 import com.directrouter.app.ui.theme.tr
 import com.directrouter.app.ui.util.Formatters
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun ClientVpnScreen(
@@ -97,13 +99,15 @@ fun ClientVpnScreen(
     probeState: ConnectionProbeState,
     onConnectVpn: (hostIp: String, hostPort: Int) -> Unit,
     onDisconnectVpn: () -> Unit,
-    onSaveEndpoint: (hostIp: String, hostPort: Int) -> Boolean,
+    onSaveEndpoint: suspend (hostIp: String, hostPort: Int) -> Boolean,
     onProbeConnection: (hostIp: String, hostPort: Int) -> Unit,
     onClearProbe: () -> Unit,
     onShowMessage: (String) -> Unit,
     onUpdateClientAuth: (String, String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isSavingEndpoint by remember { mutableStateOf(false) }
 
     var hostIpInput by rememberSaveable { mutableStateOf(settings.clientHostIp) }
     var hostPortInput by rememberSaveable { mutableStateOf(settings.clientHostPort.toString()) }
@@ -673,24 +677,50 @@ fun ClientVpnScreen(
 
                         OutlinedButton(
                             onClick = {
+                                val cleanIp = hostIpInput.trim()
                                 val port = parsedPort
                                 if (!persistClientAuthIfValid()) {
                                     return@OutlinedButton
                                 }
-                                if (port != null && onSaveEndpoint(hostIpInput.trim(), port)) {
-                                    onShowMessage(tr("Servidor guardado", "Host endpoint saved"))
-                                } else {
+                                if (port == null || !ipValid || !portValid) {
                                     onShowMessage(tr("IP o puerto inválido", "Invalid IP or port"))
+                                    return@OutlinedButton
+                                }
+                                if (isSavingEndpoint) return@OutlinedButton
+                                isSavingEndpoint = true
+                                coroutineScope.launch {
+                                    val saved = try {
+                                        onSaveEndpoint(cleanIp, port)
+                                    } finally {
+                                        isSavingEndpoint = false
+                                    }
+                                    if (saved) {
+                                        onShowMessage(tr("Servidor guardado", "Host endpoint saved"))
+                                    } else {
+                                        onShowMessage(
+                                            tr(
+                                                "No se pudo guardar el servidor",
+                                                "Could not save host endpoint",
+                                            ),
+                                        )
+                                    }
                                 }
                             },
-                            enabled = !isRunning && !isStarting && ipValid && portValid && authValid,
+                            enabled = !isRunning && !isStarting && !isSavingEndpoint && ipValid && portValid && authValid,
                             modifier = Modifier.weight(0.8f),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Save,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            if (isSavingEndpoint) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Save,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             Spacer(Modifier.width(6.dp))
                             Text(tr("Guardar", "Save"))
                         }

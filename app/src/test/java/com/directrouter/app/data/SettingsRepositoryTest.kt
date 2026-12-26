@@ -9,6 +9,8 @@ import com.directrouter.app.R
 import com.directrouter.app.client.RouterEndpointDiscovery
 import java.net.InetAddress
 import java.net.ServerSocket
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -150,5 +152,75 @@ class SettingsRepositoryTest {
         val persisted = repository.getCurrentSettings()
         assertEquals("192.168.50.10", persisted.clientHostIp)
         assertEquals(8080, persisted.clientHostPort)
+    }
+
+    @Test
+    fun saveClientEndpoint_invalidEndpoint_returnsFalseWithoutPersisting() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        var persistCalled = false
+        val viewModel = MainViewModel(
+            appContext = context,
+            settingsRepository = SettingsRepository(context),
+            persistClientEndpoint = { _, _ ->
+                persistCalled = true
+                true
+            },
+        )
+
+        val saved = viewModel.saveClientEndpoint("invalid host", 80)
+
+        assertFalse(saved)
+        assertFalse(persistCalled)
+    }
+
+    @Test
+    fun saveClientEndpoint_awaitsDelayedPersistenceAndPropagatesSuccess() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val persistenceGate = CompletableDeferred<Boolean>()
+        var savedArgs: Pair<String, Int>? = null
+        val viewModel = MainViewModel(
+            appContext = context,
+            settingsRepository = SettingsRepository(context),
+            persistClientEndpoint = { ip, port ->
+                savedArgs = ip to port
+                persistenceGate.await()
+            },
+        )
+
+        val deferredResult = async { viewModel.saveClientEndpoint("192.168.97.1", 9090) }
+        val waitDeadlineNs = System.nanoTime() + 2_000_000_000L
+        while (savedArgs == null && System.nanoTime() < waitDeadlineNs) {
+            shadowOf(Looper.getMainLooper()).idle()
+            delay(10L)
+        }
+        assertEquals("192.168.97.1" to 9090, savedArgs)
+        assertFalse("saveClientEndpoint must not complete before persistence returns", deferredResult.isCompleted)
+
+        persistenceGate.complete(true)
+        val resultDeadlineNs = System.nanoTime() + 2_000_000_000L
+        while (!deferredResult.isCompleted && System.nanoTime() < resultDeadlineNs) {
+            shadowOf(Looper.getMainLooper()).idle()
+            delay(10L)
+        }
+        assertTrue(deferredResult.await())
+    }
+
+    @Test
+    fun saveClientEndpoint_persistenceFailure_returnsFalse() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val viewModel = MainViewModel(
+            appContext = context,
+            settingsRepository = SettingsRepository(context),
+            persistClientEndpoint = { _, _ -> false },
+        )
+
+        val deferredResult = async { viewModel.saveClientEndpoint("192.168.97.2", 8080) }
+        val deadlineNs = System.nanoTime() + 2_000_000_000L
+        while (!deferredResult.isCompleted && System.nanoTime() < deadlineNs) {
+            shadowOf(Looper.getMainLooper()).idle()
+            delay(10L)
+        }
+
+        assertFalse(deferredResult.await())
     }
 }

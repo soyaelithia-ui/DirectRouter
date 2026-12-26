@@ -529,6 +529,7 @@ internal object HttpProxyHandler {
             val lineText = String(sizeLine, Charsets.ISO_8859_1).trim()
             val sizeHex = lineText.substringBefore(';').trim()
             val chunkSize = sizeHex.toLongOrNull(16) ?: break
+            if (chunkSize < 0L) break
 
             if (chunkSize == 0L) {
                 // Forward trailing headers until empty line.

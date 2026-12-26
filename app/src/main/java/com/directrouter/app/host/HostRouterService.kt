@@ -35,8 +35,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
@@ -56,6 +58,7 @@ class HostRouterService : Service() {
     private var statsJob: Job? = null
     private var interfacePollJob: Job? = null
 
+    private val proxyLock = Any()
     private var statsTracker: TrafficStatsTracker? = null
     private var proxyServer: HybridProxyServer? = null
     private var wifiDirectManager: WifiDirectManager? = null
@@ -263,7 +266,9 @@ class HostRouterService : Service() {
                 )
             }
         } catch (e: CancellationException) {
-            teardownComponentsAsync(preserveError = false)
+            withContext(NonCancellable) {
+                teardownComponentsAsync(preserveError = false)
+            }
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error starting HostRouterService", e)
@@ -296,8 +301,10 @@ class HostRouterService : Service() {
             NetworkInterfaceScanner.getAllLocalInetAddresses()
         }
 
-        val server = HybridProxyServer(tracker)
-        proxyServer = server
+        val server = HybridProxyServer(tracker, ownsStatsTracker = false)
+        synchronized(proxyLock) {
+            proxyServer = server
+        }
         server.start(
             port = settings.proxyPort,
             bindAddress = bindAddress,
@@ -328,7 +335,6 @@ class HostRouterService : Service() {
         }
         updateNotification(force = true)
         startInterfacePolling(
-            boundPort = boundPort,
             bindMode = settings.bindMode,
         )
     }
@@ -345,6 +351,7 @@ class HostRouterService : Service() {
         val initialGroupInfo = CompletableDeferred<WifiDirectInfo>()
         var latestGroupInfo: WifiDirectInfo? = null
         var proxyStarted = false
+        var startGroupReturned = false
         var startupError: String? = null
         var activeBoundPort = settings.proxyPort
 
@@ -364,7 +371,7 @@ class HostRouterService : Service() {
                 }
             },
             onError = { errorMsg ->
-                if (!proxyStarted) {
+                if (!proxyStarted && !startGroupReturned) {
                     startupError = errorMsg
                 } else {
                     failAndStop(errorMsg)
@@ -376,6 +383,7 @@ class HostRouterService : Service() {
             failAndStopLocked(startupError ?: "No se pudo iniciar el grupo Wi-Fi Direct.")
             return
         }
+        startGroupReturned = true
 
         val groupInfo = withTimeoutOrNull(WFD_INITIAL_INFO_TIMEOUT_MS) {
             initialGroupInfo.await()
@@ -434,8 +442,10 @@ class HostRouterService : Service() {
             }
         }
 
-        val server = HybridProxyServer(tracker)
-        proxyServer = server
+        val server = HybridProxyServer(tracker, ownsStatsTracker = false)
+        synchronized(proxyLock) {
+            proxyServer = server
+        }
         startProxyWithRetry(
             server = server,
             port = settings.proxyPort,
@@ -651,7 +661,6 @@ class HostRouterService : Service() {
     }
 
     private fun startInterfacePolling(
-        boundPort: Int,
         bindMode: BindMode,
     ) {
         interfacePollJob?.cancel()
@@ -676,7 +685,7 @@ class HostRouterService : Service() {
                         if (current.status != ServiceStatus.RUNNING) return@update current
                         current.copy(
                             ipAddress = updatedDisplayIp,
-                            port = boundPort,
+                            port = current.port,
                             localIpAddresses = formattedIps,
                         )
                     }
@@ -707,14 +716,15 @@ class HostRouterService : Service() {
      * state, so connected clients only see a brief refusal instead of a dead endpoint.
      */
     private suspend fun rebindProxyTo(newBindAddress: String) {
-        val serverToStop = proxyServer ?: return
+        val serverToStop = synchronized(proxyLock) { proxyServer } ?: return
         val tracker = statsTracker ?: return
         val state = HostStateHolder.state.value
         val port = state.port
 
         // Open the new listener first: if the port cannot be taken on the new address we keep
-        // serving the old one rather than leaving the user with nothing.
-        val replacement = HybridProxyServer(tracker)
+        // serving the old one rather than leaving the user with nothing. The service owns the
+        // session tracker, so neither listener may start, reset, or stop it.
+        val replacement = HybridProxyServer(tracker, ownsStatsTracker = false)
         val localAddresses = withContext(Dispatchers.IO) {
             NetworkInterfaceScanner.getAllLocalInetAddresses()
         }
@@ -726,15 +736,42 @@ class HostRouterService : Service() {
                 securityPolicy = securityPolicy,
                 localAddresses = localAddresses,
             )
+        } catch (e: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { replacement.stop() }
+            }
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Rebind to $newBindAddress:$port failed, keeping previous listener", e)
-            runCatching { replacement.stop() }
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { replacement.stop() }
+            }
             return
         }
 
-        proxyServer = replacement
-        withContext(Dispatchers.IO) {
+        val stillActive = currentCoroutineContext().isActive
+        val committed = synchronized(proxyLock) {
+            if (stillActive && proxyServer === serverToStop) {
+                proxyServer = replacement
+                true
+            } else {
+                false
+            }
+        }
+        if (!committed) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { replacement.stop() }
+            }
+            return
+        }
+
+        withContext(NonCancellable + Dispatchers.IO) {
             runCatching { serverToStop.stop() }
+        }
+
+        val updatedLocalIps = withContext(Dispatchers.IO) {
+            NetworkInterfaceScanner.scanTetheringIps()
+                .map { "${it.ipAddress} (${it.name})" }
         }
 
         HostStateHolder.update { current ->
@@ -743,8 +780,7 @@ class HostRouterService : Service() {
                 boundAddress = newBindAddress,
                 ipAddress = newBindAddress,
                 port = replacement.boundPort.takeIf { it > 0 } ?: port,
-                localIpAddresses = NetworkInterfaceScanner.scanTetheringIps()
-                    .map { "${it.ipAddress} (${it.name})" },
+                localIpAddresses = updatedLocalIps,
             )
         }
         updateNotification(force = true)
@@ -804,10 +840,13 @@ class HostRouterService : Service() {
             Log.w(TAG, "Error stopping WifiDirectManager", e)
         }
 
-        val serverToStop = proxyServer
-        proxyServer = null
+        val serverToStop = synchronized(proxyLock) {
+            val current = proxyServer
+            proxyServer = null
+            current
+        }
         if (serverToStop != null) {
-            withContext(Dispatchers.IO) {
+            withContext(NonCancellable + Dispatchers.IO) {
                 try {
                     serverToStop.stop()
                 } catch (e: Exception) {
@@ -847,12 +886,16 @@ class HostRouterService : Service() {
         }
         wifiDirectManager = null
 
+        val syncServerToStop = synchronized(proxyLock) {
+            val current = proxyServer
+            proxyServer = null
+            current
+        }
         try {
-            proxyServer?.stop()
+            syncServerToStop?.stop()
         } catch (e: Exception) {
             Log.w(TAG, "Error stopping HybridProxyServer", e)
         }
-        proxyServer = null
 
         try {
             statsTracker?.stop()
