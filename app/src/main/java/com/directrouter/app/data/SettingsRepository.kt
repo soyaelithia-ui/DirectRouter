@@ -138,6 +138,23 @@ class SettingsRepository(context: Context) {
         }
     }
 
+    suspend fun updateHostNetworkConfig(port: Int, mode: BindMode, customIp: String): Boolean {
+        val trimmedIp = customIp.trim()
+        if (!ValidationUtils.isValidPort(port)) return false
+        if (mode == BindMode.SPECIFIC_IP && !ValidationUtils.isStrictIpv4(trimmedIp)) return false
+        if (trimmedIp.isNotEmpty() && !ValidationUtils.isStrictIpv4(trimmedIp)) return false
+        return try {
+            dataStore.edit { prefs ->
+                prefs[KEY_PROXY_PORT] = port
+                prefs[KEY_BIND_MODE] = mode.name
+                prefs[KEY_CUSTOM_BIND_IP] = trimmedIp
+            }
+            true
+        } catch (_: IOException) {
+            false
+        }
+    }
+
     suspend fun updateBlockLocalhostAccess(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_BLOCK_LOCALHOST_ACCESS] = enabled
@@ -168,16 +185,37 @@ class SettingsRepository(context: Context) {
         }
     }
 
-    suspend fun updateProxyAuth(enabled: Boolean, username: String, password: String) {
+    suspend fun updateProxyAuth(enabled: Boolean, username: String, password: String): Boolean {
         val trimmedUser = username.trim()
         val trimmedPass = password.trim()
-        if (!ValidationUtils.isValidProxyAuthCredential(trimmedUser)) return
-        if (enabled && !ValidationUtils.isValidProxyAuthCredential(trimmedPass)) return
-        if (trimmedPass.isNotEmpty() && !ValidationUtils.isValidProxyAuthCredential(trimmedPass)) return
-        dataStore.edit { prefs ->
-            prefs[KEY_PROXY_AUTH_ENABLED] = enabled
-            prefs[KEY_PROXY_AUTH_USERNAME] = trimmedUser
-            prefs[KEY_PROXY_AUTH_PASSWORD] = trimmedPass
+        if (enabled) {
+            if (!ValidationUtils.isValidProxyAuthCredential(trimmedUser)) return false
+            if (!ValidationUtils.isValidProxyAuthCredential(trimmedPass)) return false
+            return try {
+                dataStore.edit { prefs ->
+                    prefs[KEY_PROXY_AUTH_ENABLED] = true
+                    prefs[KEY_PROXY_AUTH_USERNAME] = trimmedUser
+                    prefs[KEY_PROXY_AUTH_PASSWORD] = trimmedPass
+                }
+                true
+            } catch (_: IOException) {
+                false
+            }
+        }
+
+        return try {
+            dataStore.edit { prefs ->
+                prefs[KEY_PROXY_AUTH_ENABLED] = false
+                if (ValidationUtils.isValidProxyAuthCredential(trimmedUser)) {
+                    prefs[KEY_PROXY_AUTH_USERNAME] = trimmedUser
+                }
+                if (ValidationUtils.isValidProxyAuthCredential(trimmedPass)) {
+                    prefs[KEY_PROXY_AUTH_PASSWORD] = trimmedPass
+                }
+            }
+            true
+        } catch (_: IOException) {
+            false
         }
     }
 

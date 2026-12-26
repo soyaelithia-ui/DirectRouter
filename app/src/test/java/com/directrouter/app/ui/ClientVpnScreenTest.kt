@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -256,5 +258,53 @@ class ClientVpnScreenTest {
         composeRule.onNode(hasScrollAction())
             .performScrollToNode(hasText("Sin respuesta del Host: Connection refused"))
         composeRule.onNodeWithText("Sin respuesta del Host: Connection refused").assertIsDisplayed()
+    }
+
+    @Test
+    fun connectVpn_withInvalidCollapsedAuth_autoExpandsAuthSection() {
+        var connectCalls = 0
+        val messages = mutableListOf<String>()
+        renderClient(
+            onConnect = { _, _ -> connectCalls++ },
+            onShowMessage = { messages += it },
+        )
+
+        // Expand auth, enter invalid username, then collapse auth again
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Autenticación del Proxy (opcional)"))
+        composeRule.onNodeWithText("Autenticación del Proxy (opcional)").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Usuario").performScrollTo().performTextReplacement("bad user")
+        composeRule.onNodeWithText("Autenticación del Proxy (opcional)").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Requerido (ASCII sin espacios ni ':')").assertDoesNotExist()
+
+        // Tap Connect VPN -> should auto-expand auth to reveal inline field errors
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Conectar VPN"))
+        composeRule.onNodeWithText("Conectar VPN").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, connectCalls)
+        assertTrue(messages.isNotEmpty())
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Requerido (ASCII sin espacios ni ':')"))
+        composeRule.onAllNodesWithText("Requerido (ASCII sin espacios ni ':')")
+            .onFirst()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun invalidHostIpAndPort_showSupportingErrorHints() {
+        renderClient()
+
+        composeRule.onNodeWithText("192.168.49.1").performTextReplacement("999.999.999.999")
+        composeRule.onNodeWithText("8080").performTextReplacement("80")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("IPv4 o hostname válido").assertIsDisplayed()
+        composeRule.onNodeWithText("1024–65535").assertIsDisplayed()
     }
 }

@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -269,88 +270,98 @@ private fun DirectRouterAppRoot(
             }
         },
     ) { innerPadding ->
+        val saveableStateHolder = rememberSaveableStateHolder()
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            when (selectedTab) {
-                RouterTab.HOST -> HostScreen(
-                    hostState = hostState,
-                    settings = settings,
-                    onStartRouter = { viewModel.startHostRouter(context) },
-                    onStopRouter = { viewModel.stopHostRouter(context) },
-                    onSelectShareMode = viewModel::updateHostShareMode,
-                    onShowMessage = ::showMessage,
-                    isBoundAllInterfaces = hostState.isBoundAllInterfaces,
-                    boundAddress = hostState.boundAddress,
-                    onRestartRouter = { viewModel.restartHostRouter(context) },
-                    onUpdateProxyPort = viewModel::updateProxyPort,
-                    onUpdateBindConfig = viewModel::updateBindConfig,
-                    onGenerateRandomPort = viewModel::generateRandomProxyPort,
-                    onOpenSettings = { selectedTabIndex = RouterTab.SETTINGS.ordinal },
-                )
+            saveableStateHolder.SaveableStateProvider(selectedTab.name) {
+                when (selectedTab) {
+                    RouterTab.HOST -> HostScreen(
+                        hostState = hostState,
+                        settings = settings,
+                        onStartRouter = { viewModel.startHostRouter(context) },
+                        onStopRouter = { viewModel.stopHostRouter(context) },
+                        onSelectShareMode = viewModel::updateHostShareMode,
+                        onShowMessage = { showMessage(it) },
+                        isBoundAllInterfaces = hostState.isBoundAllInterfaces,
+                        boundAddress = hostState.boundAddress,
+                        onRestartRouter = { viewModel.restartHostRouter(context) },
+                        onUpdateProxyPort = viewModel::updateProxyPort,
+                        onUpdateBindConfig = viewModel::updateBindConfig,
+                        onSaveNetworkConfig = { port, mode, customIp, restart ->
+                            viewModel.saveHostNetworkConfig(context, port, mode, customIp, restart)
+                        },
+                        onGenerateRandomPort = viewModel::generateRandomProxyPort,
+                        onOpenSettings = { selectedTabIndex = RouterTab.SETTINGS.ordinal },
+                    )
 
-                RouterTab.CLIENT_VPN -> ClientVpnScreen(
-                    clientState = clientState,
-                    settings = settings,
-                    probeState = probeState,
-                    onConnectVpn = { ip, port -> viewModel.connectClientVpn(context, ip, port) },
-                    onDisconnectVpn = { viewModel.disconnectClientVpn(context) },
-                    onSaveEndpoint = viewModel::saveClientEndpoint,
-                    onProbeConnection = viewModel::probeHostConnection,
-                    onClearProbe = viewModel::clearProbeState,
-                    onShowMessage = ::showMessage,
-                    onUpdateClientAuth = viewModel::updateClientAuth,
-                )
+                    RouterTab.CLIENT_VPN -> ClientVpnScreen(
+                        clientState = clientState,
+                        settings = settings,
+                        probeState = probeState,
+                        onConnectVpn = { ip, port -> viewModel.connectClientVpn(context, ip, port) },
+                        onDisconnectVpn = { viewModel.disconnectClientVpn(context) },
+                        onSaveEndpoint = viewModel::saveClientEndpoint,
+                        onProbeConnection = viewModel::probeHostConnection,
+                        onClearProbe = viewModel::clearProbeState,
+                        onShowMessage = { showMessage(it) },
+                        onUpdateClientAuth = viewModel::updateClientAuth,
+                    )
 
-                RouterTab.SETTINGS -> SettingsScreen(
-                    settings = settings,
-                    onUpdateProxyPort = viewModel::updateProxyPort,
-                    onUpdateSsidSuffix = viewModel::updateSsidSuffix,
-                    onUpdatePassphrase = viewModel::updatePassphrase,
-                    onRegeneratePassphrase = viewModel::regeneratePassphrase,
-                    onUpdateWifiBand = viewModel::updateWifiBand,
-                    onUpdateKeepCpuAwake = viewModel::updateKeepCpuAwake,
-                    onShowMessage = ::showMessage,
-                    isHostRunning = isHostRunning,
-                    onRestartHost = { viewModel.restartHostRouter(context) },
-                    onUpdateThemeMode = viewModel::updateThemeMode,
-                    onUpdateDynamicColor = viewModel::updateDynamicColor,
-                    onUpdateBindMode = viewModel::updateBindMode,
-                    onUpdateCustomBindIp = viewModel::updateCustomBindIp,
-                    onUpdateBindConfig = viewModel::updateBindConfig,
-                    onGenerateRandomPort = viewModel::generateRandomProxyPort,
-                    onUpdateBlockLocalhostAccess = viewModel::updateBlockLocalhostAccess,
-                    onUpdateMaxConnections = viewModel::updateMaxConnections,
-                    onUpdateProxyAuth = viewModel::updateProxyAuth,
-                    onGenerateProxyAuthPassword = viewModel::generateProxyAuthPassword,
-                    onUpdateNotifShowLiveSpeed = viewModel::updateNotifShowLiveSpeed,
-                    onUpdateNotifPrivacyMode = viewModel::updateNotifPrivacyMode,
-                    onUpdateNotifShowStopAction = viewModel::updateNotifShowStopAction,
-                    onUpdateNotifClientAlerts = viewModel::updateNotifClientAlerts,
-                    onUpdateNotifAlertSound = viewModel::updateNotifAlertSound,
-                    onUpdateNotifAlertVibrate = viewModel::updateNotifAlertVibrate,
-                    onOpenServiceChannelSettings = {
-                        openNotificationChannelSettings(
-                            context = context,
-                            channelId = HostRouterService.CHANNEL_ID_SERVICE,
-                        )
-                    },
-                    onOpenAlertsChannelSettings = {
-                        val alertChannelId = HostRouterService.resolveAlertChannelId(
-                            sound = settings.notifAlertSound,
-                            vibrate = settings.notifAlertVibrate,
-                        )
-                        openNotificationChannelSettings(
-                            context = context,
-                            channelId = alertChannelId,
-                        )
-                    },
-                    onOpenAppNotificationSettings = {
-                        openAppNotificationSettings(context)
-                    },
-                )
+                    RouterTab.SETTINGS -> SettingsScreen(
+                        settings = settings,
+                        onUpdateProxyPort = viewModel::updateProxyPort,
+                        onUpdateSsidSuffix = viewModel::updateSsidSuffix,
+                        onUpdatePassphrase = viewModel::updatePassphrase,
+                        onRegeneratePassphrase = viewModel::regeneratePassphrase,
+                        onUpdateWifiBand = viewModel::updateWifiBand,
+                        onUpdateKeepCpuAwake = viewModel::updateKeepCpuAwake,
+                        onShowMessage = { showMessage(it) },
+                        isHostRunning = isHostRunning,
+                        onRestartHost = { viewModel.restartHostRouter(context) },
+                        onUpdateThemeMode = viewModel::updateThemeMode,
+                        onUpdateDynamicColor = viewModel::updateDynamicColor,
+                        onUpdateBindMode = viewModel::updateBindMode,
+                        onUpdateCustomBindIp = viewModel::updateCustomBindIp,
+                        onUpdateBindConfig = viewModel::updateBindConfig,
+                        onSaveNetworkConfig = { port, mode, customIp, restart ->
+                            viewModel.saveHostNetworkConfig(context, port, mode, customIp, restart)
+                        },
+                        onGenerateRandomPort = viewModel::generateRandomProxyPort,
+                        onUpdateBlockLocalhostAccess = viewModel::updateBlockLocalhostAccess,
+                        onUpdateMaxConnections = viewModel::updateMaxConnections,
+                        onUpdateProxyAuth = viewModel::updateProxyAuth,
+                        onUpdateProxyAuthEnabled = viewModel::updateProxyAuthEnabled,
+                        onGenerateProxyAuthPassword = viewModel::generateProxyAuthPassword,
+                        onUpdateNotifShowLiveSpeed = viewModel::updateNotifShowLiveSpeed,
+                        onUpdateNotifPrivacyMode = viewModel::updateNotifPrivacyMode,
+                        onUpdateNotifShowStopAction = viewModel::updateNotifShowStopAction,
+                        onUpdateNotifClientAlerts = viewModel::updateNotifClientAlerts,
+                        onUpdateNotifAlertSound = viewModel::updateNotifAlertSound,
+                        onUpdateNotifAlertVibrate = viewModel::updateNotifAlertVibrate,
+                        onOpenServiceChannelSettings = {
+                            openNotificationChannelSettings(
+                                context = context,
+                                channelId = HostRouterService.CHANNEL_ID_SERVICE,
+                            )
+                        },
+                        onOpenAlertsChannelSettings = {
+                            val alertChannelId = HostRouterService.resolveAlertChannelId(
+                                sound = settings.notifAlertSound,
+                                vibrate = settings.notifAlertVibrate,
+                            )
+                            openNotificationChannelSettings(
+                                context = context,
+                                channelId = alertChannelId,
+                            )
+                        },
+                        onOpenAppNotificationSettings = {
+                            openAppNotificationSettings(context)
+                        },
+                    )
+                }
             }
         }
     }

@@ -60,6 +60,9 @@ class MainViewModel(
         }
     },
     private val persistClientEndpoint: suspend (String, Int) -> Boolean = settingsRepository::updateClientEndpoint,
+    private val persistHostNetworkConfig: suspend (Int, BindMode, String) -> Boolean = settingsRepository::updateHostNetworkConfig,
+    private val restartHostAction: (Context) -> Unit = HostRouterService::restart,
+    private val persistProxyAuth: suspend (Boolean, String, String) -> Boolean = settingsRepository::updateProxyAuth,
 ) : ViewModel() {
 
     val settings: StateFlow<RouterSettings> = settingsRepository.settingsFlow.stateIn(
@@ -317,6 +320,32 @@ class MainViewModel(
         return true
     }
 
+    suspend fun saveHostNetworkConfig(
+        context: Context,
+        port: Int,
+        bindMode: BindMode,
+        customIp: String,
+        restartIfRunning: Boolean,
+    ): Boolean {
+        val trimmedIp = customIp.trim()
+        if (!ValidationUtils.isValidPort(port)) {
+            return false
+        }
+        if (bindMode == BindMode.SPECIFIC_IP && !ValidationUtils.isStrictIpv4(trimmedIp)) {
+            return false
+        }
+        if (trimmedIp.isNotEmpty() && !ValidationUtils.isStrictIpv4(trimmedIp)) {
+            return false
+        }
+        val saved = viewModelScope.async {
+            persistHostNetworkConfig(port, bindMode, trimmedIp)
+        }.await()
+        if (saved && restartIfRunning) {
+            restartHostAction(context.applicationContext)
+        }
+        return saved
+    }
+
     fun updateBlockLocalhostAccess(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.updateBlockLocalhostAccess(enabled)
@@ -334,11 +363,12 @@ class MainViewModel(
     fun updateProxyAuth(enabled: Boolean, username: String, password: String): Boolean {
         val trimmedUser = username.trim()
         val trimmedPass = password.trim()
-        if (!ValidationUtils.isValidProxyAuthCredential(trimmedUser)) return false
-        if (enabled && !ValidationUtils.isValidProxyAuthCredential(trimmedPass)) return false
-        if (trimmedPass.isNotEmpty() && !ValidationUtils.isValidProxyAuthCredential(trimmedPass)) return false
+        if (enabled) {
+            if (!ValidationUtils.isValidProxyAuthCredential(trimmedUser)) return false
+            if (!ValidationUtils.isValidProxyAuthCredential(trimmedPass)) return false
+        }
         viewModelScope.launch {
-            settingsRepository.updateProxyAuth(enabled, trimmedUser, trimmedPass)
+            persistProxyAuth(enabled, trimmedUser, trimmedPass)
         }
         return true
     }

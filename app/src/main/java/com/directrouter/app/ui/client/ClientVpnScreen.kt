@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -110,9 +112,13 @@ fun ClientVpnScreen(
     var isSavingEndpoint by remember { mutableStateOf(false) }
 
     var hostIpInput by rememberSaveable { mutableStateOf(settings.clientHostIp) }
+    var lastSyncedHostIp by rememberSaveable { mutableStateOf(settings.clientHostIp) }
     var hostPortInput by rememberSaveable { mutableStateOf(settings.clientHostPort.toString()) }
+    var lastSyncedHostPort by rememberSaveable { mutableStateOf(settings.clientHostPort) }
     var authUsernameInput by rememberSaveable { mutableStateOf(settings.clientAuthUsername) }
+    var lastSyncedAuthUsername by rememberSaveable { mutableStateOf(settings.clientAuthUsername) }
     var authPasswordInput by rememberSaveable { mutableStateOf(settings.clientAuthPassword) }
+    var lastSyncedAuthPassword by rememberSaveable { mutableStateOf(settings.clientAuthPassword) }
     var showAuthPassword by rememberSaveable { mutableStateOf(false) }
     var authExpanded by rememberSaveable {
         mutableStateOf(
@@ -121,16 +127,28 @@ fun ClientVpnScreen(
     }
 
     LaunchedEffect(settings.clientHostIp) {
-        hostIpInput = settings.clientHostIp
+        if (settings.clientHostIp != lastSyncedHostIp) {
+            hostIpInput = settings.clientHostIp
+            lastSyncedHostIp = settings.clientHostIp
+        }
     }
     LaunchedEffect(settings.clientHostPort) {
-        hostPortInput = settings.clientHostPort.toString()
+        if (settings.clientHostPort != lastSyncedHostPort) {
+            hostPortInput = settings.clientHostPort.toString()
+            lastSyncedHostPort = settings.clientHostPort
+        }
     }
     LaunchedEffect(settings.clientAuthUsername) {
-        authUsernameInput = settings.clientAuthUsername
+        if (settings.clientAuthUsername != lastSyncedAuthUsername) {
+            authUsernameInput = settings.clientAuthUsername
+            lastSyncedAuthUsername = settings.clientAuthUsername
+        }
     }
     LaunchedEffect(settings.clientAuthPassword) {
-        authPasswordInput = settings.clientAuthPassword
+        if (settings.clientAuthPassword != lastSyncedAuthPassword) {
+            authPasswordInput = settings.clientAuthPassword
+            lastSyncedAuthPassword = settings.clientAuthPassword
+        }
     }
 
     val parsedPort = hostPortInput.trim().toIntOrNull()
@@ -190,6 +208,7 @@ fun ClientVpnScreen(
             return true
         }
         if (!authValid) {
+            authExpanded = true
             onShowMessage(
                 tr(
                     "Completa usuario y contraseña válidos (sin espacios ni ':') o deja ambos vacíos.",
@@ -242,7 +261,7 @@ fun ClientVpnScreen(
     )
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -348,7 +367,7 @@ fun ClientVpnScreen(
                     }
 
                     Button(
-                        onClick = ::triggerVpnToggle,
+                        onClick = { triggerVpnToggle() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp),
@@ -453,6 +472,15 @@ fun ClientVpnScreen(
                             singleLine = true,
                             enabled = !isRunning && !isStarting,
                             isError = hostIpInput.isNotEmpty() && !ipValid,
+                            supportingText = {
+                                if (hostIpInput.isNotEmpty() && !ipValid) {
+                                    Text(
+                                        text = tr("IPv4 o hostname válido", "Valid IPv4 or hostname"),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            },
                             modifier = Modifier.weight(1.45f),
                         )
 
@@ -466,6 +494,15 @@ fun ClientVpnScreen(
                             singleLine = true,
                             enabled = !isRunning && !isStarting,
                             isError = hostPortInput.isNotEmpty() && !portValid,
+                            supportingText = {
+                                if (hostPortInput.isNotEmpty() && !portValid) {
+                                    Text(
+                                        text = "1024–65535",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(0.95f),
                         )
@@ -481,6 +518,7 @@ fun ClientVpnScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable { authExpanded = !authExpanded }
                                 .padding(vertical = 4.dp),
@@ -495,10 +533,10 @@ fun ClientVpnScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Key,
                                     contentDescription = null,
-                                    tint = if (hasSavedAuth || hasAnyAuthInput) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = when {
+                                        hasAnyAuthInput && !authValid -> MaterialTheme.colorScheme.error
+                                        hasSavedAuth || hasAnyAuthInput -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -657,6 +695,7 @@ fun ClientVpnScreen(
                                 }
                             },
                             enabled = probeState !is ConnectionProbeState.Probing,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.weight(1.2f),
                         ) {
                             if (probeState is ConnectionProbeState.Probing) {
@@ -672,7 +711,11 @@ fun ClientVpnScreen(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            Text(tr("Probar conexión", "Test Connection"))
+                            Text(
+                                text = tr("Probar conexión", "Test Connection"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
 
                         OutlinedButton(
@@ -707,6 +750,7 @@ fun ClientVpnScreen(
                                 }
                             },
                             enabled = !isRunning && !isStarting && !isSavingEndpoint && ipValid && portValid && authValid,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.weight(0.8f),
                         ) {
                             if (isSavingEndpoint) {
@@ -722,7 +766,11 @@ fun ClientVpnScreen(
                                 )
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text(tr("Guardar", "Save"))
+                            Text(
+                                text = tr("Guardar", "Save"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
 

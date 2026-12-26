@@ -1,7 +1,10 @@
 package com.directrouter.app.client
 
+import com.directrouter.app.host.HostRouterService
 import com.directrouter.app.host.ServiceStatus
+import com.directrouter.app.host.WifiDirectManager
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -11,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -172,5 +176,131 @@ class DirectVpnStartupTest {
         )
 
         assertTrue(failures.isEmpty())
+    }
+
+    @Test
+    fun tunnelThreadStartedOk_doesNotFailOrStopActiveTunnel() {
+        val generation = AtomicLong(1L)
+        val stopping = AtomicBoolean(false)
+        var failedStartCount = 0
+
+        DirectVpnService.handleTunnelThreadExit(
+            startedOk = true,
+            isCurrentAttempt = { !stopping.get() && generation.get() == 1L },
+            onFailedStart = { failedStartCount++ },
+        )
+
+        assertEquals(0, failedStartCount)
+    }
+
+    @Test
+    fun tunnelThreadFailedStartWhileActive_triggersErrorHandler() {
+        val generation = AtomicLong(1L)
+        val stopping = AtomicBoolean(false)
+        var failedStartCount = 0
+
+        DirectVpnService.handleTunnelThreadExit(
+            startedOk = false,
+            isCurrentAttempt = { !stopping.get() && generation.get() == 1L },
+            onFailedStart = { failedStartCount++ },
+        )
+
+        assertEquals(1, failedStartCount)
+    }
+
+    @Test
+    fun tunnelThreadExitWhenStoppingOrStale_isSuppressed() {
+        var failedStartCount = 0
+
+        DirectVpnService.handleTunnelThreadExit(
+            startedOk = true,
+            isCurrentAttempt = { false },
+            onFailedStart = { failedStartCount++ },
+        )
+        DirectVpnService.handleTunnelThreadExit(
+            startedOk = false,
+            isCurrentAttempt = { false },
+            onFailedStart = { failedStartCount++ },
+        )
+
+        assertEquals(0, failedStartCount)
+    }
+
+    @Test
+    fun tunnelPollUnexpectedExitDetection_respectsSawRunningAndStoppingState() {
+        assertFalse(
+            DirectVpnService.shouldStopAfterTunnelPoll(
+                sawRunning = false,
+                isRunningNow = false,
+                isStopping = false,
+            ),
+        )
+        assertFalse(
+            DirectVpnService.shouldStopAfterTunnelPoll(
+                sawRunning = true,
+                isRunningNow = true,
+                isStopping = false,
+            ),
+        )
+        assertTrue(
+            DirectVpnService.shouldStopAfterTunnelPoll(
+                sawRunning = true,
+                isRunningNow = false,
+                isStopping = false,
+            ),
+        )
+        assertFalse(
+            DirectVpnService.shouldStopAfterTunnelPoll(
+                sawRunning = true,
+                isRunningNow = false,
+                isStopping = true,
+            ),
+        )
+    }
+
+    @Test
+    fun serviceMessages_respectLocaleAndPreserveSpanishStrings() = runTest {
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("es", "ES"))
+            assertEquals("Error al iniciar el túnel VPN.", DirectVpnService.defaultStartupErrorMessage())
+            assertEquals("Conectando túnel VPN...", DirectVpnService.tr("Conectando túnel VPN...", "Connecting VPN tunnel..."))
+            assertEquals(
+                "No se detectó ninguna interfaz de tethering",
+                HostRouterService.tr("No se detectó ninguna interfaz de tethering", "No active tethering interface"),
+            )
+            assertEquals("Falta el permiso", WifiDirectManager.tr("Falta el permiso", "Permission missing"))
+
+            val esFailures = mutableListOf<String>()
+            DirectVpnService.runVpnStartupAttempt(
+                attemptId = 1L,
+                currentGeneration = { 1L },
+                isStopping = { false },
+                body = { throw IllegalStateException() },
+                onFailure = { msg, _ -> esFailures += msg },
+            )
+            assertEquals(listOf("Error al iniciar el túnel VPN."), esFailures)
+
+            Locale.setDefault(Locale.US)
+            assertEquals("Failed to start the VPN tunnel.", DirectVpnService.defaultStartupErrorMessage())
+            assertEquals("Connecting VPN tunnel...", DirectVpnService.tr("Conectando túnel VPN...", "Connecting VPN tunnel..."))
+            assertEquals(
+                "No active tethering interface",
+                HostRouterService.tr("No se detectó ninguna interfaz de tethering", "No active tethering interface"),
+            )
+            assertEquals("Permission missing", WifiDirectManager.tr("Falta el permiso", "Permission missing"))
+
+            val enFailures = mutableListOf<String>()
+            DirectVpnService.runVpnStartupAttempt(
+                attemptId = 2L,
+                currentGeneration = { 2L },
+                isStopping = { false },
+                body = { throw IllegalStateException() },
+                onFailure = { msg, _ -> enFailures += msg },
+            )
+            assertEquals(listOf("Failed to start the VPN tunnel."), enFailures)
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
     }
 }
