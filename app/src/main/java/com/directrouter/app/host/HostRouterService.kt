@@ -35,8 +35,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
@@ -56,6 +58,7 @@ class HostRouterService : Service() {
     private var statsJob: Job? = null
     private var interfacePollJob: Job? = null
 
+    private val proxyLock = Any()
     private var statsTracker: TrafficStatsTracker? = null
     private var proxyServer: HybridProxyServer? = null
     private var wifiDirectManager: WifiDirectManager? = null
@@ -92,7 +95,7 @@ class HostRouterService : Service() {
                         } else {
                             "DirectRouter Host"
                         },
-                        text = "Reiniciando servidor proxy...",
+                        text = tr("Reiniciando servidor proxy...", "Restarting proxy server..."),
                         settings = currentSettings,
                     ),
                 )
@@ -101,17 +104,23 @@ class HostRouterService : Service() {
             }
 
             ACTION_START, null -> {
-                startForegroundCompat(
+                val state = HostStateHolder.state.value
+                val notification = if (
+                    state.status == ServiceStatus.RUNNING || state.status == ServiceStatus.STARTING
+                ) {
+                    buildNotificationForState(state, currentSettings)
+                } else {
                     buildNotification(
                         title = if (currentSettings.notifPrivacyMode) {
                             "DirectRouter"
                         } else {
                             "DirectRouter Host"
                         },
-                        text = "Iniciando servidor proxy...",
+                        text = tr("Iniciando servidor proxy...", "Starting proxy server..."),
                         settings = currentSettings,
-                    ),
-                )
+                    )
+                }
+                startForegroundCompat(notification)
                 requestStart()
                 return START_STICKY
             }
@@ -263,11 +272,18 @@ class HostRouterService : Service() {
                 )
             }
         } catch (e: CancellationException) {
-            teardownComponentsAsync(preserveError = false)
+            withContext(NonCancellable) {
+                teardownComponentsAsync(preserveError = false)
+            }
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error starting HostRouterService", e)
-            failAndStopLocked(e.message ?: "Error al iniciar el servidor proxy o Wi-Fi Direct.")
+            failAndStopLocked(
+                e.message ?: tr(
+                    "Error al iniciar el servidor proxy o Wi-Fi Direct.",
+                    "Failed to start the proxy server or Wi-Fi Direct.",
+                ),
+            )
         }
     }
 
@@ -296,8 +312,10 @@ class HostRouterService : Service() {
             NetworkInterfaceScanner.getAllLocalInetAddresses()
         }
 
-        val server = HybridProxyServer(tracker)
-        proxyServer = server
+        val server = HybridProxyServer(tracker, ownsStatsTracker = false)
+        synchronized(proxyLock) {
+            proxyServer = server
+        }
         server.start(
             port = settings.proxyPort,
             bindAddress = bindAddress,
@@ -328,7 +346,6 @@ class HostRouterService : Service() {
         }
         updateNotification(force = true)
         startInterfacePolling(
-            boundPort = boundPort,
             bindMode = settings.bindMode,
         )
     }
@@ -345,6 +362,7 @@ class HostRouterService : Service() {
         val initialGroupInfo = CompletableDeferred<WifiDirectInfo>()
         var latestGroupInfo: WifiDirectInfo? = null
         var proxyStarted = false
+        var startGroupReturned = false
         var startupError: String? = null
         var activeBoundPort = settings.proxyPort
 
@@ -364,7 +382,7 @@ class HostRouterService : Service() {
                 }
             },
             onError = { errorMsg ->
-                if (!proxyStarted) {
+                if (!proxyStarted && !startGroupReturned) {
                     startupError = errorMsg
                 } else {
                     failAndStop(errorMsg)
@@ -373,9 +391,15 @@ class HostRouterService : Service() {
         )
 
         if (!started) {
-            failAndStopLocked(startupError ?: "No se pudo iniciar el grupo Wi-Fi Direct.")
+            failAndStopLocked(
+                startupError ?: tr(
+                    "No se pudo iniciar el grupo Wi-Fi Direct.",
+                    "Could not start the Wi-Fi Direct group.",
+                ),
+            )
             return
         }
+        startGroupReturned = true
 
         val groupInfo = withTimeoutOrNull(WFD_INITIAL_INFO_TIMEOUT_MS) {
             initialGroupInfo.await()
@@ -434,8 +458,10 @@ class HostRouterService : Service() {
             }
         }
 
-        val server = HybridProxyServer(tracker)
-        proxyServer = server
+        val server = HybridProxyServer(tracker, ownsStatsTracker = false)
+        synchronized(proxyLock) {
+            proxyServer = server
+        }
         startProxyWithRetry(
             server = server,
             port = settings.proxyPort,
@@ -557,7 +583,12 @@ class HostRouterService : Service() {
                 }
             }
         }
-        throw lastError ?: BindException("No se pudo enlazar el proxy en $bindAddress:$port")
+        throw lastError ?: BindException(
+            tr(
+                "No se pudo enlazar el proxy en $bindAddress:$port",
+                "Could not bind proxy on $bindAddress:$port",
+            ),
+        )
     }
 
     private suspend fun waitForLocalIpv4(targetIp: String, timeoutMs: Long): Boolean {
@@ -590,7 +621,10 @@ class HostRouterService : Service() {
                 val primary = detected.firstOrNull()
                 if (primary == null) {
                     BindResolution(
-                        errorMessage = "No se detectó ninguna interfaz de tethering o red local activa. Activa primero Zona Wi-Fi o Anclaje USB, o cambia a Todas las interfaces (0.0.0.0).",
+                        errorMessage = tr(
+                            "No se detectó ninguna interfaz de tethering o red local activa. Activa primero Zona Wi-Fi o Anclaje USB, o cambia a Todas las interfaces (0.0.0.0).",
+                            "No active tethering or local network interface detected. Enable Hotspot or USB Tethering first, or switch to All interfaces (0.0.0.0).",
+                        ),
                     )
                 } else {
                     BindResolution(
@@ -634,24 +668,30 @@ class HostRouterService : Service() {
         detected: List<DetectedInterface>,
     ): String {
         val availableText = if (detected.isEmpty()) {
-            "No se detectaron IPs locales activas."
+            tr("No se detectaron IPs locales activas.", "No active local IPs detected.")
         } else {
-            "IPs locales detectadas: ${detected.joinToString(", ") { "${it.ipAddress} (${it.name})" }}."
+            val interfacesText = detected.joinToString(", ") { "${it.ipAddress} (${it.name})" }
+            tr("IPs locales detectadas: $interfacesText.", "Detected local IPs: $interfacesText.")
         }
         return when {
-            customIp.isBlank() ->
-                "Modo IP específica activo sin una IP configurada. $availableText"
+            customIp.isBlank() -> tr(
+                "Modo IP específica activo sin una IP configurada. $availableText",
+                "Specific IP mode is active without a configured IP. $availableText",
+            )
 
-            !ValidationUtils.isStrictIpv4(customIp) ->
-                "La IP configurada ($customIp) no es una IPv4 válida. $availableText"
+            !ValidationUtils.isStrictIpv4(customIp) -> tr(
+                "La IP configurada ($customIp) no es una IPv4 válida. $availableText",
+                "The configured IP ($customIp) is not a valid IPv4 address. $availableText",
+            )
 
-            else ->
-                "La IP configurada ($customIp) no está activa en ninguna interfaz local. $availableText"
+            else -> tr(
+                "La IP configurada ($customIp) no está activa en ninguna interfaz local. $availableText",
+                "The configured IP ($customIp) is not active on any local interface. $availableText",
+            )
         }
     }
 
     private fun startInterfacePolling(
-        boundPort: Int,
         bindMode: BindMode,
     ) {
         interfacePollJob?.cancel()
@@ -676,7 +716,7 @@ class HostRouterService : Service() {
                         if (current.status != ServiceStatus.RUNNING) return@update current
                         current.copy(
                             ipAddress = updatedDisplayIp,
-                            port = boundPort,
+                            port = current.port,
                             localIpAddresses = formattedIps,
                         )
                     }
@@ -707,14 +747,15 @@ class HostRouterService : Service() {
      * state, so connected clients only see a brief refusal instead of a dead endpoint.
      */
     private suspend fun rebindProxyTo(newBindAddress: String) {
-        val serverToStop = proxyServer ?: return
+        val serverToStop = synchronized(proxyLock) { proxyServer } ?: return
         val tracker = statsTracker ?: return
         val state = HostStateHolder.state.value
         val port = state.port
 
         // Open the new listener first: if the port cannot be taken on the new address we keep
-        // serving the old one rather than leaving the user with nothing.
-        val replacement = HybridProxyServer(tracker)
+        // serving the old one rather than leaving the user with nothing. The service owns the
+        // session tracker, so neither listener may start, reset, or stop it.
+        val replacement = HybridProxyServer(tracker, ownsStatsTracker = false)
         val localAddresses = withContext(Dispatchers.IO) {
             NetworkInterfaceScanner.getAllLocalInetAddresses()
         }
@@ -726,15 +767,42 @@ class HostRouterService : Service() {
                 securityPolicy = securityPolicy,
                 localAddresses = localAddresses,
             )
+        } catch (e: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { replacement.stop() }
+            }
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Rebind to $newBindAddress:$port failed, keeping previous listener", e)
-            runCatching { replacement.stop() }
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { replacement.stop() }
+            }
             return
         }
 
-        proxyServer = replacement
-        withContext(Dispatchers.IO) {
+        val stillActive = currentCoroutineContext().isActive
+        val committed = synchronized(proxyLock) {
+            if (stillActive && proxyServer === serverToStop) {
+                proxyServer = replacement
+                true
+            } else {
+                false
+            }
+        }
+        if (!committed) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { replacement.stop() }
+            }
+            return
+        }
+
+        withContext(NonCancellable + Dispatchers.IO) {
             runCatching { serverToStop.stop() }
+        }
+
+        val updatedLocalIps = withContext(Dispatchers.IO) {
+            NetworkInterfaceScanner.scanTetheringIps()
+                .map { "${it.ipAddress} (${it.name})" }
         }
 
         HostStateHolder.update { current ->
@@ -743,8 +811,7 @@ class HostRouterService : Service() {
                 boundAddress = newBindAddress,
                 ipAddress = newBindAddress,
                 port = replacement.boundPort.takeIf { it > 0 } ?: port,
-                localIpAddresses = NetworkInterfaceScanner.scanTetheringIps()
-                    .map { "${it.ipAddress} (${it.name})" },
+                localIpAddresses = updatedLocalIps,
             )
         }
         updateNotification(force = true)
@@ -804,10 +871,13 @@ class HostRouterService : Service() {
             Log.w(TAG, "Error stopping WifiDirectManager", e)
         }
 
-        val serverToStop = proxyServer
-        proxyServer = null
+        val serverToStop = synchronized(proxyLock) {
+            val current = proxyServer
+            proxyServer = null
+            current
+        }
         if (serverToStop != null) {
-            withContext(Dispatchers.IO) {
+            withContext(NonCancellable + Dispatchers.IO) {
                 try {
                     serverToStop.stop()
                 } catch (e: Exception) {
@@ -847,12 +917,16 @@ class HostRouterService : Service() {
         }
         wifiDirectManager = null
 
+        val syncServerToStop = synchronized(proxyLock) {
+            val current = proxyServer
+            proxyServer = null
+            current
+        }
         try {
-            proxyServer?.stop()
+            syncServerToStop?.stop()
         } catch (e: Exception) {
             Log.w(TAG, "Error stopping HybridProxyServer", e)
         }
-        proxyServer = null
 
         try {
             statsTracker?.stop()
@@ -968,7 +1042,18 @@ class HostRouterService : Service() {
             return
         }
 
-        val settings = currentSettings
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        try {
+            manager.notify(NOTIFICATION_ID, buildNotificationForState(state, currentSettings))
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to update ongoing notification", e)
+        }
+    }
+
+    private fun buildNotificationForState(
+        state: HostServiceState,
+        settings: RouterSettings,
+    ): Notification {
         val speedLine = formatSpeedSummary(state.traffic)
 
         val title: String
@@ -978,32 +1063,31 @@ class HostRouterService : Service() {
             title = if (state.status == ServiceStatus.STARTING) {
                 "DirectRouter"
             } else {
-                "DirectRouter activo"
+                tr("DirectRouter activo", "DirectRouter active")
             }
             text = when {
-                state.status == ServiceStatus.STARTING -> "Iniciando servidor proxy..."
-                settings.notifShowLiveSpeed -> "Proxy local activo • $speedLine"
-                else -> "Proxy local activo"
+                state.status == ServiceStatus.STARTING ->
+                    tr("Iniciando servidor proxy...", "Starting proxy server...")
+                settings.notifShowLiveSpeed ->
+                    tr("Proxy local activo • $speedLine", "Local proxy active • $speedLine")
+                else -> tr("Proxy local activo", "Local proxy active")
             }
         } else {
             title = when {
-                state.shareMode == HostShareMode.NATIVE_TETHERING -> "DirectRouter • Tethering Nativo"
+                state.shareMode == HostShareMode.NATIVE_TETHERING ->
+                    tr("DirectRouter • Tethering Nativo", "DirectRouter • Native Tethering")
                 state.ssid.isNotBlank() -> "DirectRouter • ${state.ssid}"
                 else -> "DirectRouter Host"
             }
             text = when {
-                state.status == ServiceStatus.STARTING -> "Iniciando servidor proxy..."
+                state.status == ServiceStatus.STARTING ->
+                    tr("Iniciando servidor proxy...", "Starting proxy server...")
                 settings.notifShowLiveSpeed -> "${state.ipAddress}:${state.port} • $speedLine"
                 else -> "${state.ipAddress}:${state.port}"
             }
         }
 
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        try {
-            manager.notify(NOTIFICATION_ID, buildNotification(title, text, settings))
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Unable to update ongoing notification", e)
-        }
+        return buildNotification(title, text, settings)
     }
 
     private fun buildNotification(
@@ -1026,7 +1110,7 @@ class HostRouterService : Service() {
             val publicVersion = NotificationCompat.Builder(this, CHANNEL_ID_SERVICE)
                 .setSmallIcon(R.drawable.ic_stat_directrouter)
                 .setContentTitle("DirectRouter")
-                .setContentText("Servicio activo")
+                .setContentText(tr("Servicio activo", "Service active"))
                 .setOngoing(true)
                 .build()
             builder
@@ -1048,7 +1132,7 @@ class HostRouterService : Service() {
             )
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                "Apagar",
+                tr("Apagar", "Stop"),
                 stopPendingIntent,
             )
         }
@@ -1068,15 +1152,32 @@ class HostRouterService : Service() {
         val title: String
         val text: String
         if (settings.notifPrivacyMode) {
-            title = if (connected) "Nuevo cliente conectado" else "Cliente desconectado"
-            text = "Clientes conectados actualmente: $newCount"
+            title = if (connected) {
+                tr("Nuevo cliente conectado", "New client connected")
+            } else {
+                tr("Cliente desconectado", "Client disconnected")
+            }
+            text = tr(
+                "Clientes conectados actualmente: $newCount",
+                "Currently connected clients: $newCount",
+            )
         } else {
-            title = if (connected) "Cliente conectado" else "Cliente desconectado"
+            title = if (connected) {
+                tr("Cliente conectado", "Client connected")
+            } else {
+                tr("Cliente desconectado", "Client disconnected")
+            }
             text = if (connected) {
                 val netLabel = ssid.ifBlank { "DirectRouter" }
-                "$newCount cliente(s) conectado(s) en $netLabel"
+                tr(
+                    "$newCount cliente(s) conectado(s) en $netLabel",
+                    "$newCount client(s) connected to $netLabel",
+                )
             } else {
-                "Quedan $newCount cliente(s) conectado(s)"
+                tr(
+                    "Quedan $newCount cliente(s) conectado(s)",
+                    "$newCount client(s) remaining",
+                )
             }
         }
 
@@ -1094,14 +1195,17 @@ class HostRouterService : Service() {
         if (!settings.notifClientAlerts) return
 
         val text = if (settings.notifPrivacyMode) {
-            "El router se detuvo debido a un error. Abre la app para ver detalles."
+            tr(
+                "El router se detuvo debido a un error. Abre la app para ver detalles.",
+                "The router stopped due to an error. Open the app for details.",
+            )
         } else {
             errorMessage
         }
 
         postAlertNotification(
             notificationId = ALERT_ERROR_NOTIFICATION_ID,
-            title = "Error en DirectRouter",
+            title = tr("Error en DirectRouter", "DirectRouter error"),
             text = text,
             category = NotificationCompat.CATEGORY_ERROR,
             settings = settings,
@@ -1135,7 +1239,7 @@ class HostRouterService : Service() {
             val publicVersion = NotificationCompat.Builder(this, channelId)
                 .setSmallIcon(R.drawable.ic_stat_directrouter)
                 .setContentTitle("DirectRouter")
-                .setContentText("Nueva alerta del servicio")
+                .setContentText(tr("Nueva alerta del servicio", "New service alert"))
                 .build()
             builder
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET)
@@ -1206,6 +1310,10 @@ class HostRouterService : Service() {
         const val ACTION_STOP = "com.directrouter.app.action.HOST_STOP"
         const val ACTION_RESTART = "com.directrouter.app.action.RESTART_HOST"
 
+        internal fun tr(es: String, en: String): String {
+            return if (Locale.getDefault().language.equals("en", ignoreCase = true)) en else es
+        }
+
         fun ensureNotificationChannels(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -1220,16 +1328,22 @@ class HostRouterService : Service() {
                 "DirectRouter Host",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Estado del router Wi-Fi Direct y proxy local"
+                description = tr(
+                    "Estado del router Wi-Fi Direct y proxy local",
+                    "Wi-Fi Direct router and local proxy status",
+                )
                 setShowBadge(false)
             }
 
             val alertsSoundVibrate = NotificationChannel(
                 CHANNEL_ID_ALERTS_SOUND_VIBRATE,
-                "Alertas (Sonido y vibración)",
+                tr("Alertas (Sonido y vibración)", "Alerts (Sound & vibration)"),
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Alertas de clientes conectados/desconectados y errores con sonido y vibración"
+                description = tr(
+                    "Alertas de clientes conectados/desconectados y errores con sonido y vibración",
+                    "Client connect/disconnect and error alerts with sound and vibration",
+                )
                 setSound(defaultSoundUri, audioAttributes)
                 enableVibration(true)
                 vibrationPattern = alertVibrationPattern
@@ -1237,20 +1351,26 @@ class HostRouterService : Service() {
 
             val alertsSound = NotificationChannel(
                 CHANNEL_ID_ALERTS_SOUND,
-                "Alertas (Solo sonido)",
+                tr("Alertas (Solo sonido)", "Alerts (Sound only)"),
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Alertas de clientes y errores con sonido"
+                description = tr(
+                    "Alertas de clientes y errores con sonido",
+                    "Client and error alerts with sound",
+                )
                 setSound(defaultSoundUri, audioAttributes)
                 enableVibration(false)
             }
 
             val alertsVibrate = NotificationChannel(
                 CHANNEL_ID_ALERTS_VIBRATE,
-                "Alertas (Solo vibración)",
+                tr("Alertas (Solo vibración)", "Alerts (Vibration only)"),
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Alertas de clientes y errores con vibración"
+                description = tr(
+                    "Alertas de clientes y errores con vibración",
+                    "Client and error alerts with vibration",
+                )
                 setSound(null, null)
                 enableVibration(true)
                 vibrationPattern = alertVibrationPattern
@@ -1258,10 +1378,13 @@ class HostRouterService : Service() {
 
             val alertsSilent = NotificationChannel(
                 CHANNEL_ID_ALERTS_SILENT,
-                "Alertas (Silencioso)",
+                tr("Alertas (Silencioso)", "Alerts (Silent)"),
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Alertas silenciosas de clientes y errores"
+                description = tr(
+                    "Alertas silenciosas de clientes y errores",
+                    "Silent client and error alerts",
+                )
                 setSound(null, null)
                 enableVibration(false)
             }

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -64,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +92,7 @@ import com.directrouter.app.ui.theme.RouterStatusColors
 import com.directrouter.app.ui.theme.tr
 import com.directrouter.app.ui.util.Formatters
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun ClientVpnScreen(
@@ -97,18 +101,24 @@ fun ClientVpnScreen(
     probeState: ConnectionProbeState,
     onConnectVpn: (hostIp: String, hostPort: Int) -> Unit,
     onDisconnectVpn: () -> Unit,
-    onSaveEndpoint: (hostIp: String, hostPort: Int) -> Boolean,
+    onSaveEndpoint: suspend (hostIp: String, hostPort: Int) -> Boolean,
     onProbeConnection: (hostIp: String, hostPort: Int) -> Unit,
     onClearProbe: () -> Unit,
     onShowMessage: (String) -> Unit,
     onUpdateClientAuth: (String, String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isSavingEndpoint by remember { mutableStateOf(false) }
 
     var hostIpInput by rememberSaveable { mutableStateOf(settings.clientHostIp) }
+    var lastSyncedHostIp by rememberSaveable { mutableStateOf(settings.clientHostIp) }
     var hostPortInput by rememberSaveable { mutableStateOf(settings.clientHostPort.toString()) }
+    var lastSyncedHostPort by rememberSaveable { mutableStateOf(settings.clientHostPort) }
     var authUsernameInput by rememberSaveable { mutableStateOf(settings.clientAuthUsername) }
+    var lastSyncedAuthUsername by rememberSaveable { mutableStateOf(settings.clientAuthUsername) }
     var authPasswordInput by rememberSaveable { mutableStateOf(settings.clientAuthPassword) }
+    var lastSyncedAuthPassword by rememberSaveable { mutableStateOf(settings.clientAuthPassword) }
     var showAuthPassword by rememberSaveable { mutableStateOf(false) }
     var authExpanded by rememberSaveable {
         mutableStateOf(
@@ -117,16 +127,28 @@ fun ClientVpnScreen(
     }
 
     LaunchedEffect(settings.clientHostIp) {
-        hostIpInput = settings.clientHostIp
+        if (settings.clientHostIp != lastSyncedHostIp) {
+            hostIpInput = settings.clientHostIp
+            lastSyncedHostIp = settings.clientHostIp
+        }
     }
     LaunchedEffect(settings.clientHostPort) {
-        hostPortInput = settings.clientHostPort.toString()
+        if (settings.clientHostPort != lastSyncedHostPort) {
+            hostPortInput = settings.clientHostPort.toString()
+            lastSyncedHostPort = settings.clientHostPort
+        }
     }
     LaunchedEffect(settings.clientAuthUsername) {
-        authUsernameInput = settings.clientAuthUsername
+        if (settings.clientAuthUsername != lastSyncedAuthUsername) {
+            authUsernameInput = settings.clientAuthUsername
+            lastSyncedAuthUsername = settings.clientAuthUsername
+        }
     }
     LaunchedEffect(settings.clientAuthPassword) {
-        authPasswordInput = settings.clientAuthPassword
+        if (settings.clientAuthPassword != lastSyncedAuthPassword) {
+            authPasswordInput = settings.clientAuthPassword
+            lastSyncedAuthPassword = settings.clientAuthPassword
+        }
     }
 
     val parsedPort = hostPortInput.trim().toIntOrNull()
@@ -186,6 +208,7 @@ fun ClientVpnScreen(
             return true
         }
         if (!authValid) {
+            authExpanded = true
             onShowMessage(
                 tr(
                     "Completa usuario y contraseña válidos (sin espacios ni ':') o deja ambos vacíos.",
@@ -238,7 +261,7 @@ fun ClientVpnScreen(
     )
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -344,7 +367,7 @@ fun ClientVpnScreen(
                     }
 
                     Button(
-                        onClick = ::triggerVpnToggle,
+                        onClick = { triggerVpnToggle() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp),
@@ -449,6 +472,15 @@ fun ClientVpnScreen(
                             singleLine = true,
                             enabled = !isRunning && !isStarting,
                             isError = hostIpInput.isNotEmpty() && !ipValid,
+                            supportingText = {
+                                if (hostIpInput.isNotEmpty() && !ipValid) {
+                                    Text(
+                                        text = tr("IPv4 o hostname válido", "Valid IPv4 or hostname"),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            },
                             modifier = Modifier.weight(1.45f),
                         )
 
@@ -462,6 +494,15 @@ fun ClientVpnScreen(
                             singleLine = true,
                             enabled = !isRunning && !isStarting,
                             isError = hostPortInput.isNotEmpty() && !portValid,
+                            supportingText = {
+                                if (hostPortInput.isNotEmpty() && !portValid) {
+                                    Text(
+                                        text = "1024–65535",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(0.95f),
                         )
@@ -477,6 +518,7 @@ fun ClientVpnScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable { authExpanded = !authExpanded }
                                 .padding(vertical = 4.dp),
@@ -491,10 +533,10 @@ fun ClientVpnScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Key,
                                     contentDescription = null,
-                                    tint = if (hasSavedAuth || hasAnyAuthInput) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = when {
+                                        hasAnyAuthInput && !authValid -> MaterialTheme.colorScheme.error
+                                        hasSavedAuth || hasAnyAuthInput -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -653,6 +695,7 @@ fun ClientVpnScreen(
                                 }
                             },
                             enabled = probeState !is ConnectionProbeState.Probing,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.weight(1.2f),
                         ) {
                             if (probeState is ConnectionProbeState.Probing) {
@@ -668,31 +711,66 @@ fun ClientVpnScreen(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            Text(tr("Probar conexión", "Test Connection"))
+                            Text(
+                                text = tr("Probar conexión", "Test Connection"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
 
                         OutlinedButton(
                             onClick = {
+                                val cleanIp = hostIpInput.trim()
                                 val port = parsedPort
                                 if (!persistClientAuthIfValid()) {
                                     return@OutlinedButton
                                 }
-                                if (port != null && onSaveEndpoint(hostIpInput.trim(), port)) {
-                                    onShowMessage(tr("Servidor guardado", "Host endpoint saved"))
-                                } else {
+                                if (port == null || !ipValid || !portValid) {
                                     onShowMessage(tr("IP o puerto inválido", "Invalid IP or port"))
+                                    return@OutlinedButton
+                                }
+                                if (isSavingEndpoint) return@OutlinedButton
+                                isSavingEndpoint = true
+                                coroutineScope.launch {
+                                    val saved = try {
+                                        onSaveEndpoint(cleanIp, port)
+                                    } finally {
+                                        isSavingEndpoint = false
+                                    }
+                                    if (saved) {
+                                        onShowMessage(tr("Servidor guardado", "Host endpoint saved"))
+                                    } else {
+                                        onShowMessage(
+                                            tr(
+                                                "No se pudo guardar el servidor",
+                                                "Could not save host endpoint",
+                                            ),
+                                        )
+                                    }
                                 }
                             },
-                            enabled = !isRunning && !isStarting && ipValid && portValid && authValid,
+                            enabled = !isRunning && !isStarting && !isSavingEndpoint && ipValid && portValid && authValid,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.weight(0.8f),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Save,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            if (isSavingEndpoint) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Save,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             Spacer(Modifier.width(6.dp))
-                            Text(tr("Guardar", "Save"))
+                            Text(
+                                text = tr("Guardar", "Save"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
 

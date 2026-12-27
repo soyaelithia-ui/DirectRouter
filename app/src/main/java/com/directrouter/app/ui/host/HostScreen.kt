@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
@@ -101,6 +102,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -124,6 +126,7 @@ import com.directrouter.app.data.BindMode
 import com.directrouter.app.data.HostShareMode
 import com.directrouter.app.data.RouterSettings
 import com.directrouter.app.data.ValidationUtils
+import com.directrouter.app.host.DetectedInterface
 import com.directrouter.app.host.HostServiceState
 import com.directrouter.app.host.NetworkInterfaceScanner
 import com.directrouter.app.host.ServiceStatus
@@ -132,9 +135,25 @@ import com.directrouter.app.ui.theme.tr
 import com.directrouter.app.ui.util.Formatters
 import com.directrouter.app.ui.util.QrCodeGenerator
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal fun extractIpFromInterfaceEntry(entry: String): String {
     return entry.trim().substringBefore(" ").trim()
+}
+
+internal fun resolveQuickEditEffectiveIp(
+    bindMode: BindMode,
+    trimmedIp: String,
+    fallbackCustomIp: String,
+): String {
+    val cleanFallback = fallbackCustomIp.trim()
+        .takeIf { it.isEmpty() || ValidationUtils.isStrictIpv4(it) }
+        ?: ""
+    return when {
+        bindMode == BindMode.SPECIFIC_IP -> trimmedIp
+        ValidationUtils.isStrictIpv4(trimmedIp) -> trimmedIp
+        else -> cleanFallback
+    }
 }
 
 private fun openTetheringSettings(context: Context) {
@@ -146,6 +165,13 @@ private fun openTetheringSettings(context: Context) {
             context.startActivity(Intent(Settings.ACTION_SETTINGS))
         }
     }
+}
+
+private fun openAppDetailsSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.fromParts("package", context.packageName, null)
+    }
+    runCatching { context.startActivity(intent) }
 }
 
 private data class HostEnvironmentCheck(
@@ -258,6 +284,18 @@ fun HostScreen(
     onRestartRouter: () -> Unit = {},
     onUpdateProxyPort: (Int) -> Boolean = { false },
     onUpdateBindConfig: (BindMode, String) -> Boolean = { _, _ -> false },
+    onSaveNetworkConfig: suspend (port: Int, bindMode: BindMode, customIp: String, shouldRestart: Boolean) -> Boolean = { port, bindMode, customIp, shouldRestart ->
+        val portOk = onUpdateProxyPort(port)
+        val bindOk = onUpdateBindConfig(bindMode, customIp)
+        if (portOk && bindOk) {
+            if (shouldRestart) {
+                onRestartRouter()
+            }
+            true
+        } else {
+            false
+        }
+    },
     onGenerateRandomPort: () -> Int = { ValidationUtils.generateRandomPort() },
     onOpenSettings: () -> Unit = {},
 ) {
@@ -282,6 +320,11 @@ fun HostScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val isRunning = hostState.status == ServiceStatus.RUNNING
+    val isStarting = hostState.status == ServiceStatus.STARTING
+    val isActiveOrStarting = isRunning || isStarting
+    val activeShareMode = if (isActiveOrStarting) hostState.shareMode else settings.hostShareMode
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) {
@@ -290,25 +333,63 @@ fun HostScreen(
         if (pendingStartAfterPermissions) {
             pendingStartAfterPermissions = false
             if (!updated.missingWifiDirectPermission) {
-                onStartRouter()
+                if (!updated.wifiEnabled) {
+                    onShowMessage(
+                        tr(
+                            "Activa el Wi-Fi antes de encender el router.",
+                            "Enable Wi-Fi before starting the router.",
+                        ),
+                    )
+                } else if (updated.needsLocationServices) {
+                    onShowMessage(
+                        tr(
+                            "Activa los Servicios de Ubicación para crear la red Wi-Fi Direct.",
+                            "Enable Location Services to create the Wi-Fi Direct network.",
+                        ),
+                    )
+                } else {
+                    onStartRouter()
+                }
             } else {
                 onShowMessage(
                     tr(
-                        "Se necesita permiso de Wi-Fi cercano para encender el router.",
-                        "Nearby Wi-Fi permission is required to start the router.",
+                        "Se necesita permiso de Wi-Fi cercano para encender el router. Puedes concederlo en Ajustes de la app.",
+                        "Nearby Wi-Fi permission is required to start the router. You can grant it in App Settings.",
+                    ),
+                )
+            }
+        } else {
+            val missingForCurrentMode = if (activeShareMode == HostShareMode.NATIVE_TETHERING) {
+                updated.missingNotificationPermission
+            } else {
+                updated.missingWifiDirectPermission || updated.missingNotificationPermission
+            }
+            if (missingForCurrentMode) {
+                onShowMessage(
+                    tr(
+                        "Permiso pendiente. Puedes habilitarlo desde Abrir ajustes de la app.",
+                        "Permission still pending. You can enable it via Open App Settings.",
                     ),
                 )
             }
         }
     }
 
-    val isRunning = hostState.status == ServiceStatus.RUNNING
-    val isStarting = hostState.status == ServiceStatus.STARTING
-    val activeShareMode = if (isRunning || isStarting) hostState.shareMode else settings.hostShareMode
-
-    val effectiveAllInterfaces = isBoundAllInterfaces || settings.bindMode == BindMode.ALL_INTERFACES
-    val authActive = settings.proxyAuthEnabled && settings.proxyAuthPassword.isNotBlank()
-    val antiSsrfActive = settings.blockLocalhostAccess
+    val effectiveAllInterfaces = if (isActiveOrStarting) {
+        hostState.isBoundAllInterfaces || isBoundAllInterfaces
+    } else {
+        settings.bindMode == BindMode.ALL_INTERFACES
+    }
+    val authActive = if (isActiveOrStarting) {
+        hostState.isProxyAuthEnabled
+    } else {
+        settings.proxyAuthEnabled && settings.proxyAuthPassword.isNotBlank()
+    }
+    val antiSsrfActive = if (isActiveOrStarting) {
+        hostState.isAntiSsrfEnabled
+    } else {
+        settings.blockLocalhostAccess
+    }
 
     LaunchedEffect(activeShareMode, isRunning, hostState.localIpAddresses) {
         if (!isRunning || activeShareMode != HostShareMode.NATIVE_TETHERING) {
@@ -436,8 +517,8 @@ fun HostScreen(
                 isAllInterfaces = effectiveAllInterfaces,
                 authActive = authActive,
                 antiSsrfActive = antiSsrfActive,
-                onSelectShareMode = ::handleSelectShareMode,
-                onTogglePower = ::handlePowerToggle,
+                onSelectShareMode = { handleSelectShareMode(it) },
+                onTogglePower = { handlePowerToggle() },
             )
         }
 
@@ -463,6 +544,9 @@ fun HostScreen(
                             context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                         }
                     },
+                    onOpenAppSettings = {
+                        openAppDetailsSettings(context)
+                    },
                 )
             }
         }
@@ -483,7 +567,7 @@ fun HostScreen(
                 localIpAddresses = hostState.localIpAddresses,
                 showPassword = showPassword,
                 onTogglePassword = { showPassword = !showPassword },
-                onCopy = ::copyField,
+                onCopy = { label, value -> copyField(label, value) },
                 onSelectInterfaceIp = { ip ->
                     selectedTetherIp = ip
                     copyField("IP", ip)
@@ -533,15 +617,15 @@ fun HostScreen(
 
     if (showQuickEditDialog) {
         QuickPortAndBindDialog(
-            isRunning = isRunning,
+            isRunning = isActiveOrStarting,
             initialPort = settings.proxyPort,
             initialBindMode = settings.bindMode,
             initialCustomIp = settings.customBindIp,
             onGenerateRandomPort = onGenerateRandomPort,
             onSave = { port, bindMode, customIp, shouldRestart ->
-                val portOk = onUpdateProxyPort(port)
-                val bindOk = onUpdateBindConfig(bindMode, customIp)
-                if (!portOk || !bindOk) {
+                val effectiveRestart = shouldRestart && isActiveOrStarting
+                val saved = onSaveNetworkConfig(port, bindMode, customIp, effectiveRestart)
+                if (!saved) {
                     onShowMessage(
                         tr(
                             "Verifica el puerto (1024–65535) y la IP seleccionada.",
@@ -550,8 +634,7 @@ fun HostScreen(
                     )
                     false
                 } else {
-                    if (shouldRestart && isRunning) {
-                        onRestartRouter()
+                    if (effectiveRestart) {
                         onShowMessage(
                             tr(
                                 "Configuración aplicada ($port). Reiniciando router...",
@@ -748,6 +831,7 @@ private fun HeroPowerCard(
                             index = index,
                             count = modes.size,
                         ),
+                        icon = {},
                         label = {
                             Text(
                                 text = label,
@@ -958,6 +1042,7 @@ private fun PrerequisitesCard(
     onRequestPermissions: () -> Unit,
     onOpenWifiSettings: () -> Unit,
     onOpenLocationSettings: () -> Unit,
+    onOpenAppSettings: () -> Unit,
 ) {
     val isNativeTethering = shareMode == HostShareMode.NATIVE_TETHERING
 
@@ -1009,7 +1094,23 @@ private fun PrerequisitesCard(
                     ) {
                         Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(tr("Permitir notificaciones", "Allow notifications"))
+                        Text(
+                            text = tr("Permitir notificaciones", "Allow notifications"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenAppSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = tr("Abrir ajustes de la app", "Open App Settings"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             } else {
@@ -1036,7 +1137,23 @@ private fun PrerequisitesCard(
                     ) {
                         Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(tr("Conceder permisos", "Grant permissions"))
+                        Text(
+                            text = tr("Conceder permisos", "Grant permissions"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenAppSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = tr("Abrir ajustes de la app", "Open App Settings"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 
@@ -1225,6 +1342,7 @@ private fun CredentialsCard(
                         showPassword -> passphrase
                         else -> "•".repeat(passphrase.length.coerceIn(8, 14))
                     },
+                    copyEnabled = passphrase.isNotBlank(),
                     trailingExtra = {
                         IconButton(onClick = onTogglePassword) {
                             Icon(
@@ -1490,7 +1608,6 @@ private fun CredentialsCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuickPortAndBindDialog(
     isRunning: Boolean,
@@ -1498,10 +1615,12 @@ private fun QuickPortAndBindDialog(
     initialBindMode: BindMode,
     initialCustomIp: String,
     onGenerateRandomPort: () -> Int,
-    onSave: (port: Int, bindMode: BindMode, customIp: String, shouldRestart: Boolean) -> Boolean,
+    onSave: suspend (port: Int, bindMode: BindMode, customIp: String, shouldRestart: Boolean) -> Boolean,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    var isSaving by remember { mutableStateOf(false) }
     var portInput by rememberSaveable { mutableStateOf(initialPort.toString()) }
     var bindMode by rememberSaveable { mutableStateOf(initialBindMode) }
     var customIpInput by rememberSaveable { mutableStateOf(initialCustomIp) }
@@ -1511,10 +1630,31 @@ private fun QuickPortAndBindDialog(
     val portValid = parsedPort != null && ValidationUtils.isValidPort(parsedPort)
     val trimmedIp = customIpInput.trim()
     val customIpValid = bindMode != BindMode.SPECIFIC_IP || ValidationUtils.isStrictIpv4(trimmedIp)
-    val canSave = portValid && customIpValid
+    val canSave = portValid && customIpValid && !isSaving
+
+    fun submitSave(shouldRestart: Boolean) {
+        val port = parsedPort ?: return
+        if (isSaving) return
+        val effectiveIp = resolveQuickEditEffectiveIp(
+            bindMode = bindMode,
+            trimmedIp = trimmedIp,
+            fallbackCustomIp = initialCustomIp,
+        )
+        isSaving = true
+        coroutineScope.launch {
+            val saved = try {
+                onSave(port, bindMode, effectiveIp, shouldRestart)
+            } finally {
+                isSaving = false
+            }
+            if (saved) {
+                onDismiss()
+            }
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1532,258 +1672,323 @@ private fun QuickPortAndBindDialog(
             }
         },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = portInput,
-                        onValueChange = { value ->
-                            portInput = value.filter { it.isDigit() }.take(5)
-                        },
-                        label = { Text(tr("Puerto (1024–65535)", "Port (1024–65535)")) },
-                        singleLine = true,
-                        isError = portInput.isNotEmpty() && !portValid,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilledTonalButton(
-                        onClick = { portInput = onGenerateRandomPort().toString() },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = tr("Puerto aleatorio", "Random port"),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-
-                if (portInput.isNotEmpty() && !portValid) {
-                    Text(
-                        text = tr("El puerto debe estar entre 1024 y 65535.", "Port must be between 1024 and 65535."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                Text(
-                    text = tr("Modo de enlace IP", "IP Binding Mode"),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-
-                BindModeOptionRow(
-                    selected = bindMode == BindMode.AUTO_LOCAL,
-                    title = tr("Automático seguro", "Safe Auto"),
-                    subtitle = tr(
-                        "Enlaza solo a Wi-Fi Direct o a la interfaz local de Tethering.",
-                        "Binds only to Wi-Fi Direct or local Tethering interface.",
-                    ),
-                    onClick = { bindMode = BindMode.AUTO_LOCAL },
-                )
-
-                BindModeOptionRow(
-                    selected = bindMode == BindMode.SPECIFIC_IP,
-                    title = tr("IP específica", "Specific IP"),
-                    subtitle = tr(
-                        "Elige una interfaz activa o escribe una IP local IPv4.",
-                        "Pick an active interface or type a local IPv4 address.",
-                    ),
-                    onClick = { bindMode = BindMode.SPECIFIC_IP },
-                )
-
-                AnimatedVisibility(visible = bindMode == BindMode.SPECIFIC_IP) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = tr("Interfaces activas", "Active interfaces"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(
-                                onClick = { detectedInterfaces = NetworkInterfaceScanner.scanTetheringIps() },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(tr("Actualizar", "Refresh"), style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-
-                        if (detectedInterfaces.isNotEmpty()) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                detectedInterfaces.forEach { iface ->
-                                    FilterChip(
-                                        selected = trimmedIp == iface.ipAddress,
-                                        onClick = { customIpInput = iface.ipAddress },
-                                        label = {
-                                            Text(
-                                                text = "${iface.ipAddress} (${iface.name})",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = FontFamily.Monospace,
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = customIpInput,
-                            onValueChange = { customIpInput = it.trim() },
-                            label = { Text(tr("IP local IPv4", "Local IPv4")) },
-                            placeholder = { Text("192.168.43.1") },
-                            singleLine = true,
-                            isError = customIpInput.isNotEmpty() && !customIpValid,
-                            supportingText = {
-                                if (customIpInput.isNotEmpty() && !customIpValid) {
-                                    Text(tr("Introduce una IPv4 válida", "Enter a valid IPv4 address"))
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-
-                BindModeOptionRow(
-                    selected = bindMode == BindMode.ALL_INTERFACES,
-                    title = tr("Todas (0.0.0.0)", "All (0.0.0.0)"),
-                    subtitle = tr(
-                        "Modo experto: acepta conexiones en todas las interfaces.",
-                        "Expert mode: accepts connections on all interfaces.",
-                    ),
-                    onClick = { bindMode = BindMode.ALL_INTERFACES },
-                )
-
-                AnimatedVisibility(visible = bindMode == BindMode.ALL_INTERFACES) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.small,
-                        color = RouterStatusColors.WarningAmber.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, RouterStatusColors.WarningAmber.copy(alpha = 0.4f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = RouterStatusColors.WarningAmber,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = tr(
-                                    "Advertencia: si estás en un Wi-Fi público, otros dispositivos de esa red podrían usar el proxy.",
-                                    "Warning: on public Wi-Fi, other devices on that network could reach your proxy.",
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
-
-                if (isRunning) {
-                    Button(
-                        onClick = {
-                            val port = parsedPort ?: return@Button
-                            if (onSave(port, bindMode, trimmedIp, true)) {
-                                onDismiss()
-                            }
-                        },
-                        enabled = canSave,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(tr("Aplicar y reiniciar", "Apply & Restart"))
-                    }
-                }
-
-                TextButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.align(Alignment.End),
-                ) {
-                    Text(tr("Más opciones en Ajustes", "More options in Settings"))
-                }
-            }
+            QuickPortAndBindDialogContent(
+                isRunning = isRunning,
+                portInput = portInput,
+                onPortInputChange = { portInput = it },
+                bindMode = bindMode,
+                onBindModeChange = { bindMode = it },
+                customIpInput = customIpInput,
+                onCustomIpInputChange = { customIpInput = it },
+                detectedInterfaces = detectedInterfaces,
+                onRefreshInterfaces = { detectedInterfaces = NetworkInterfaceScanner.scanTetheringIps() },
+                onGenerateRandomPort = { portInput = onGenerateRandomPort().toString() },
+                isSaving = isSaving,
+                canSave = canSave,
+                onApplyAndRestart = { submitSave(shouldRestart = true) },
+                onOpenSettings = onOpenSettings,
+            )
         },
         confirmButton = {
             if (isRunning) {
                 OutlinedButton(
-                    onClick = {
-                        val port = parsedPort ?: return@OutlinedButton
-                        if (onSave(port, bindMode, trimmedIp, false)) {
-                            onDismiss()
-                        }
-                    },
+                    onClick = { submitSave(shouldRestart = false) },
                     enabled = canSave,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Save,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                     Spacer(Modifier.width(6.dp))
-                    Text(tr("Guardar", "Save"))
+                    Text(
+                        text = tr("Guardar", "Save"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             } else {
                 Button(
-                    onClick = {
-                        val port = parsedPort ?: return@Button
-                        if (onSave(port, bindMode, trimmedIp, false)) {
-                            onDismiss()
-                        }
-                    },
+                    onClick = { submitSave(shouldRestart = false) },
                     enabled = canSave,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Save,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                     Spacer(Modifier.width(6.dp))
-                    Text(tr("Guardar", "Save"))
+                    Text(
+                        text = tr("Guardar", "Save"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSaving,
+            ) {
                 Text(tr("Cancelar", "Cancel"))
             }
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun QuickPortAndBindDialogContent(
+    isRunning: Boolean,
+    portInput: String,
+    onPortInputChange: (String) -> Unit,
+    bindMode: BindMode,
+    onBindModeChange: (BindMode) -> Unit,
+    customIpInput: String,
+    onCustomIpInputChange: (String) -> Unit,
+    detectedInterfaces: List<DetectedInterface> = emptyList(),
+    onRefreshInterfaces: () -> Unit = {},
+    onGenerateRandomPort: () -> Unit = {},
+    isSaving: Boolean = false,
+    canSave: Boolean = true,
+    onApplyAndRestart: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+) {
+    val parsedPort = portInput.trim().toIntOrNull()
+    val portValid = parsedPort != null && ValidationUtils.isValidPort(parsedPort)
+    val trimmedIp = customIpInput.trim()
+    val customIpValid = bindMode != BindMode.SPECIFIC_IP || ValidationUtils.isStrictIpv4(trimmedIp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = portInput,
+                onValueChange = { value ->
+                    onPortInputChange(value.filter { it.isDigit() }.take(5))
+                },
+                label = { Text(tr("Puerto (1024–65535)", "Port (1024–65535)")) },
+                singleLine = true,
+                isError = portInput.isNotEmpty() && !portValid,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f),
+            )
+            FilledTonalButton(
+                onClick = onGenerateRandomPort,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = tr("Puerto aleatorio", "Random port"),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        if (portInput.isNotEmpty() && !portValid) {
+            Text(
+                text = tr("El puerto debe estar entre 1024 y 65535.", "Port must be between 1024 and 65535."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        Text(
+            text = tr("Modo de enlace IP", "IP Binding Mode"),
+            style = MaterialTheme.typography.titleSmall,
+        )
+
+        BindModeOptionRow(
+            selected = bindMode == BindMode.AUTO_LOCAL,
+            title = tr("Automático seguro", "Safe Auto"),
+            subtitle = tr(
+                "Enlaza solo a Wi-Fi Direct o a la interfaz local de Tethering.",
+                "Binds only to Wi-Fi Direct or local Tethering interface.",
+            ),
+            onClick = { onBindModeChange(BindMode.AUTO_LOCAL) },
+        )
+
+        BindModeOptionRow(
+            selected = bindMode == BindMode.SPECIFIC_IP,
+            title = tr("IP específica", "Specific IP"),
+            subtitle = tr(
+                "Elige una interfaz activa o escribe una IP local IPv4.",
+                "Pick an active interface or type a local IPv4 address.",
+            ),
+            onClick = { onBindModeChange(BindMode.SPECIFIC_IP) },
+        )
+
+        AnimatedVisibility(visible = bindMode == BindMode.SPECIFIC_IP) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = tr("Interfaces activas", "Active interfaces"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = onRefreshInterfaces,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr("Actualizar", "Refresh"), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                if (detectedInterfaces.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        detectedInterfaces.forEach { iface ->
+                            FilterChip(
+                                selected = trimmedIp == iface.ipAddress,
+                                onClick = { onCustomIpInputChange(iface.ipAddress) },
+                                label = {
+                                    Text(
+                                        text = "${iface.ipAddress} (${iface.name})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = customIpInput,
+                    onValueChange = { onCustomIpInputChange(it.trim()) },
+                    label = { Text(tr("IP local IPv4", "Local IPv4")) },
+                    placeholder = { Text("192.168.43.1") },
+                    singleLine = true,
+                    isError = customIpInput.isNotEmpty() && !customIpValid,
+                    supportingText = {
+                        if (customIpInput.isNotEmpty() && !customIpValid) {
+                            Text(tr("Introduce una IPv4 válida", "Enter a valid IPv4 address"))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        BindModeOptionRow(
+            selected = bindMode == BindMode.ALL_INTERFACES,
+            title = tr("Todas (0.0.0.0)", "All (0.0.0.0)"),
+            subtitle = tr(
+                "Modo experto: acepta conexiones en todas las interfaces.",
+                "Expert mode: accepts connections on all interfaces.",
+            ),
+            onClick = { onBindModeChange(BindMode.ALL_INTERFACES) },
+        )
+
+        AnimatedVisibility(visible = bindMode == BindMode.ALL_INTERFACES) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.small,
+                color = RouterStatusColors.WarningAmber.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, RouterStatusColors.WarningAmber.copy(alpha = 0.4f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Warning,
+                        contentDescription = null,
+                        tint = RouterStatusColors.WarningAmber,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = tr(
+                            "Advertencia: si estás en un Wi-Fi público, otros dispositivos de esa red podrían usar el proxy.",
+                            "Warning: on public Wi-Fi, other devices on that network could reach your proxy.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+
+        if (isRunning) {
+            Button(
+                onClick = onApplyAndRestart,
+                enabled = canSave,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = tr("Aplicar y reiniciar", "Apply & Restart"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        TextButton(
+            onClick = onOpenSettings,
+            enabled = !isSaving,
+            modifier = Modifier.align(Alignment.End),
+        ) {
+            Text(tr("Más opciones en Ajustes", "More options in Settings"))
+        }
+    }
 }
 
 @Composable
@@ -1838,6 +2043,7 @@ private fun BindModeOptionRow(
 private fun CredentialRow(
     label: String,
     value: String,
+    copyEnabled: Boolean = true,
     trailingExtra: (@Composable () -> Unit)? = null,
     onCopy: () -> Unit,
 ) {
@@ -1864,7 +2070,10 @@ private fun CredentialRow(
             if (trailingExtra != null) {
                 trailingExtra()
             }
-            IconButton(onClick = onCopy) {
+            IconButton(
+                onClick = onCopy,
+                enabled = copyEnabled,
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.ContentCopy,
                     contentDescription = tr("Copiar", "Copy"),
@@ -2192,7 +2401,9 @@ private fun WifiQrCodeDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {

@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 class HybridProxyServer(
     val statsTracker: TrafficStatsTracker = TrafficStatsTracker(),
+    private val ownsStatsTracker: Boolean = true,
 ) {
     private val running = AtomicBoolean(false)
     private val boundPortRef = AtomicInteger(0)
@@ -54,6 +55,9 @@ class HybridProxyServer(
 
     @Volatile
     private var proxyDispatcher: ExecutorCoroutineDispatcher? = null
+
+    @Volatile
+    private var acceptThread: Thread? = null
 
     @Volatile
     private var activeSecurityPolicy: ProxySecurityPolicy = ProxySecurityPolicy()
@@ -91,34 +95,70 @@ class HybridProxyServer(
                     bind(InetSocketAddress(bindInetAddress, port), SERVER_BACKLOG)
                 }
 
-                val executor = createProxyExecutor()
-                val dispatcher = executor.asCoroutineDispatcher()
-                val scope = CoroutineScope(SupervisorJob() + dispatcher)
-                val resolvedLocalAddresses = collectLocalAddresses(bindInetAddress, localAddresses)
-                val connectionSemaphore = Semaphore(securityPolicy.effectiveMaxConcurrentConnections())
-                val actualBoundPort = socket.localPort
+                var executor: ThreadPoolExecutor? = null
+                var dispatcher: ExecutorCoroutineDispatcher? = null
+                var scope: CoroutineScope? = null
+                var trackerStarted = false
+                try {
+                    val createdExecutor = createProxyExecutor()
+                    executor = createdExecutor
+                    val createdDispatcher = createdExecutor.asCoroutineDispatcher()
+                    dispatcher = createdDispatcher
+                    val createdScope = CoroutineScope(SupervisorJob() + createdDispatcher)
+                    scope = createdScope
+                    val resolvedLocalAddresses = collectLocalAddresses(bindInetAddress, localAddresses)
+                    val connectionSemaphore = Semaphore(securityPolicy.effectiveMaxConcurrentConnections())
+                    val actualBoundPort = socket.localPort
 
-                serverSocket = socket
-                proxyExecutor = executor
-                proxyDispatcher = dispatcher
-                serverScope = scope
-                activeSecurityPolicy = securityPolicy
-                activeLocalAddresses = resolvedLocalAddresses
-                boundPortRef.set(actualBoundPort)
-                running.set(true)
+                    serverSocket = socket
+                    proxyExecutor = createdExecutor
+                    proxyDispatcher = createdDispatcher
+                    serverScope = createdScope
+                    activeSecurityPolicy = securityPolicy
+                    activeLocalAddresses = resolvedLocalAddresses
+                    boundPortRef.set(actualBoundPort)
+                    running.set(true)
 
-                statsTracker.start(scope)
+                    if (ownsStatsTracker) {
+                        statsTracker.start(createdScope)
+                        trackerStarted = true
+                    }
 
-                scope.launch(dispatcher) {
-                    acceptLoop(
-                        server = socket,
-                        scope = scope,
-                        dispatcher = dispatcher,
-                        securityPolicy = securityPolicy,
-                        proxyBoundPort = actualBoundPort,
-                        localAddresses = resolvedLocalAddresses,
-                        connectionSemaphore = connectionSemaphore,
-                    )
+                    val thread = Thread(
+                        {
+                            acceptLoop(
+                                server = socket,
+                                scope = createdScope,
+                                dispatcher = createdDispatcher,
+                                securityPolicy = securityPolicy,
+                                proxyBoundPort = actualBoundPort,
+                                localAddresses = resolvedLocalAddresses,
+                                connectionSemaphore = connectionSemaphore,
+                            )
+                        },
+                        "DirectRouter-Accept",
+                    ).apply {
+                        isDaemon = true
+                    }
+                    acceptThread = thread
+                    thread.start()
+                } catch (t: Throwable) {
+                    running.set(false)
+                    boundPortRef.set(0)
+                    activeLocalAddresses = emptySet()
+                    serverSocket = null
+                    proxyExecutor = null
+                    proxyDispatcher = null
+                    serverScope = null
+                    acceptThread = null
+                    runCatching { socket.close() }
+                    if (trackerStarted) {
+                        runCatching { statsTracker.stop() }
+                    }
+                    scope?.cancel()
+                    runCatching { executor?.shutdownNow() }
+                    runCatching { dispatcher?.close() }
+                    throw t
                 }
             }
         }
@@ -149,6 +189,7 @@ class HybridProxyServer(
             proxyDispatcher = null
             executorToShutdown = proxyExecutor
             proxyExecutor = null
+            acceptThread = null
             // ConcurrentHashMap's iterator is weakly consistent but can still throw
             // NoSuchElementException when an entry disappears between hasNext() and next():
             // client threads remove themselves from this set at any time, including right
@@ -161,7 +202,9 @@ class HybridProxyServer(
         for (client in clientsToClose) {
             runCatching { client.close() }
         }
-        statsTracker.stop()
+        if (ownsStatsTracker) {
+            statsTracker.stop()
+        }
         scopeToCancel?.cancel()
         runCatching { executorToShutdown?.shutdownNow() }
         runCatching { dispatcherToClose?.close() }
@@ -379,7 +422,7 @@ class HybridProxyServer(
 
     companion object {
         private const val EXECUTOR_CORE_POOL_SIZE = 16
-        private const val EXECUTOR_MAX_POOL_SIZE = 1024
+        private const val EXECUTOR_MAX_POOL_SIZE = 1600
         private const val EXECUTOR_KEEP_ALIVE_SECONDS = 30L
         private const val SERVER_BACKLOG = 256
         private const val PUSHBACK_BUFFER_SIZE = 4

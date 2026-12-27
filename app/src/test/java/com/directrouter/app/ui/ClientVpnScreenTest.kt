@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -18,8 +20,10 @@ import com.directrouter.app.host.ServiceStatus
 import com.directrouter.app.ui.client.ClientVpnScreen
 import com.directrouter.app.ui.theme.DirectRouterTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -36,7 +40,7 @@ class ClientVpnScreenTest {
         clientState: ClientVpnState = ClientVpnState(),
         settings: RouterSettings = RouterSettings(),
         probeState: ConnectionProbeState = ConnectionProbeState.Idle,
-        onSaveEndpoint: (String, Int) -> Boolean = { _, _ -> true },
+        onSaveEndpoint: suspend (String, Int) -> Boolean = { _, _ -> true },
         onProbe: (String, Int) -> Unit = { _, _ -> },
         onConnect: (String, Int) -> Unit = { _, _ -> },
         onUpdateAuth: (String, String) -> Unit = { _, _ -> },
@@ -72,12 +76,14 @@ class ClientVpnScreenTest {
     fun saveEndpoint_persistsEditedIpAndPort() {
         var savedIp: String? = null
         var savedPort: Int? = null
+        val messages = mutableListOf<String>()
         renderClient(
             onSaveEndpoint = { ip, port ->
                 savedIp = ip
                 savedPort = port
                 true
             },
+            onShowMessage = { messages += it },
         )
 
         composeRule.onNodeWithText("192.168.49.1").performTextReplacement("192.168.97.1")
@@ -86,6 +92,42 @@ class ClientVpnScreenTest {
 
         assertEquals("192.168.97.1", savedIp)
         assertEquals(8080, savedPort)
+        assertEquals(listOf("Servidor guardado"), messages)
+    }
+
+    @Test
+    fun saveEndpoint_delayedPersistence_waitsBeforeShowingSuccess() {
+        val saveDeferred = CompletableDeferred<Boolean>()
+        val messages = mutableListOf<String>()
+        renderClient(
+            onSaveEndpoint = { _, _ -> saveDeferred.await() },
+            onShowMessage = { messages += it },
+        )
+
+        composeRule.onNodeWithText("Guardar").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue("Success must not be displayed before persistence completes", messages.isEmpty())
+        composeRule.onNodeWithText("Guardar").assertIsNotEnabled()
+
+        saveDeferred.complete(true)
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("Servidor guardado"), messages)
+    }
+
+    @Test
+    fun saveEndpoint_persistenceFailure_showsFailureMessage() {
+        val messages = mutableListOf<String>()
+        renderClient(
+            onSaveEndpoint = { _, _ -> false },
+            onShowMessage = { messages += it },
+        )
+
+        composeRule.onNodeWithText("Guardar").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("No se pudo guardar el servidor"), messages)
     }
 
     @Test
@@ -216,5 +258,53 @@ class ClientVpnScreenTest {
         composeRule.onNode(hasScrollAction())
             .performScrollToNode(hasText("Sin respuesta del Host: Connection refused"))
         composeRule.onNodeWithText("Sin respuesta del Host: Connection refused").assertIsDisplayed()
+    }
+
+    @Test
+    fun connectVpn_withInvalidCollapsedAuth_autoExpandsAuthSection() {
+        var connectCalls = 0
+        val messages = mutableListOf<String>()
+        renderClient(
+            onConnect = { _, _ -> connectCalls++ },
+            onShowMessage = { messages += it },
+        )
+
+        // Expand auth, enter invalid username, then collapse auth again
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Autenticación del Proxy (opcional)"))
+        composeRule.onNodeWithText("Autenticación del Proxy (opcional)").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Usuario").performScrollTo().performTextReplacement("bad user")
+        composeRule.onNodeWithText("Autenticación del Proxy (opcional)").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Requerido (ASCII sin espacios ni ':')").assertDoesNotExist()
+
+        // Tap Connect VPN -> should auto-expand auth to reveal inline field errors
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Conectar VPN"))
+        composeRule.onNodeWithText("Conectar VPN").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, connectCalls)
+        assertTrue(messages.isNotEmpty())
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Requerido (ASCII sin espacios ni ':')"))
+        composeRule.onAllNodesWithText("Requerido (ASCII sin espacios ni ':')")
+            .onFirst()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun invalidHostIpAndPort_showSupportingErrorHints() {
+        renderClient()
+
+        composeRule.onNodeWithText("192.168.49.1").performTextReplacement("999.999.999.999")
+        composeRule.onNodeWithText("8080").performTextReplacement("80")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("IPv4 o hostname válido").assertIsDisplayed()
+        composeRule.onNodeWithText("1024–65535").assertIsDisplayed()
     }
 }

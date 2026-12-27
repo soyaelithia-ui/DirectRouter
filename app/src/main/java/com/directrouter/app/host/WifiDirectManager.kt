@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import com.directrouter.app.data.RouterSettings
 import com.directrouter.app.data.ValidationUtils
 import com.directrouter.app.data.WifiBand
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -74,7 +75,12 @@ class WifiDirectManager(
                     )
                     if (state != WifiP2pManager.WIFI_P2P_STATE_ENABLED) {
                         Log.w(TAG, "Wi-Fi P2P state disabled while active")
-                        onErrorCallback?.invoke("Wi-Fi Direct está desactivado. Activa el Wi-Fi del teléfono.")
+                        onErrorCallback?.invoke(
+                            tr(
+                                "Wi-Fi Direct está desactivado. Activa el Wi-Fi del teléfono.",
+                                "Wi-Fi Direct is disabled. Turn on the phone's Wi-Fi.",
+                            ),
+                        )
                     }
                 }
 
@@ -106,22 +112,46 @@ class WifiDirectManager(
     ): Boolean {
         val manager = wifiP2pManager
         if (manager == null) {
-            onError("Este dispositivo no soporta Wi-Fi Direct (WifiP2pManager no disponible).")
+            onError(
+                tr(
+                    "Este dispositivo no soporta Wi-Fi Direct (WifiP2pManager no disponible).",
+                    "This device does not support Wi-Fi Direct (WifiP2pManager unavailable).",
+                ),
+            )
             return false
         }
 
         if (!hasRequiredPermission()) {
             val missing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                "Dispositivos cercanos (NEARBY_WIFI_DEVICES)"
+                tr(
+                    "Dispositivos cercanos (NEARBY_WIFI_DEVICES)",
+                    "Nearby devices (NEARBY_WIFI_DEVICES)",
+                )
             } else {
-                "Ubicación precisa (ACCESS_FINE_LOCATION)"
+                tr(
+                    "Ubicación precisa (ACCESS_FINE_LOCATION)",
+                    "Precise location (ACCESS_FINE_LOCATION)",
+                )
             }
-            onError("Falta el permiso requerido: $missing.")
+            onError(
+                tr(
+                    "Falta el permiso requerido: $missing.",
+                    "Required permission missing: $missing.",
+                ),
+            )
             return false
         }
 
-        if (wifiManager != null && !wifiManager.isWifiEnabled) {
-            onError("El Wi-Fi está apagado. Enciende el Wi-Fi para iniciar Wi-Fi Direct.")
+        val wifiEnabled = wifiManager?.let { manager ->
+            runCatching { manager.isWifiEnabled }.getOrDefault(true)
+        } ?: true
+        if (!wifiEnabled) {
+            onError(
+                tr(
+                    "El Wi-Fi está apagado. Enciende el Wi-Fi para iniciar Wi-Fi Direct.",
+                    "Wi-Fi is turned off. Turn on Wi-Fi to start Wi-Fi Direct.",
+                ),
+            )
             return false
         }
 
@@ -149,7 +179,12 @@ class WifiDirectManager(
         if (ch == null) {
             isActive.set(false)
             unregisterReceiverSafely()
-            onError("No se pudo inicializar el canal Wi-Fi Direct.")
+            onError(
+                tr(
+                    "No se pudo inicializar el canal Wi-Fi Direct.",
+                    "Could not initialize the Wi-Fi Direct channel.",
+                ),
+            )
             return false
         }
 
@@ -178,8 +213,14 @@ class WifiDirectManager(
 
         if (result != RESULT_SUCCESS) {
             isActive.set(false)
+            unregisterReceiverSafely()
             val reason = formatP2pError(result)
-            onError("No se pudo crear el grupo Wi-Fi Direct ($reason).")
+            onError(
+                tr(
+                    "No se pudo crear el grupo Wi-Fi Direct ($reason).",
+                    "Could not create the Wi-Fi Direct group ($reason).",
+                ),
+            )
             return false
         }
 
@@ -452,14 +493,21 @@ class WifiDirectManager(
     }
 
     private fun formatP2pError(reason: Int): String = when (reason) {
-        WifiP2pManager.P2P_UNSUPPORTED -> "Wi-Fi Direct no soportado"
-        WifiP2pManager.BUSY -> "Sistema Wi-Fi ocupado, intenta de nuevo"
-        WifiP2pManager.NO_SERVICE_REQUESTS -> "Sin solicitudes de servicio"
-        else -> "Error interno ($reason). Verifica que Wi-Fi y Ubicación estén activos"
+        WifiP2pManager.P2P_UNSUPPORTED -> tr("Wi-Fi Direct no soportado", "Wi-Fi Direct not supported")
+        WifiP2pManager.BUSY -> tr("Sistema Wi-Fi ocupado, intenta de nuevo", "Wi-Fi system busy, please try again")
+        WifiP2pManager.NO_SERVICE_REQUESTS -> tr("Sin solicitudes de servicio", "No service requests")
+        else -> tr(
+            "Error interno ($reason). Verifica que Wi-Fi y Ubicación estén activos",
+            "Internal error ($reason). Make sure Wi-Fi and Location are enabled",
+        )
     }
 
     companion object {
         private const val TAG = "WifiDirectManager"
         private const val RESULT_SUCCESS = -1
+
+        internal fun tr(es: String, en: String): String {
+            return if (Locale.getDefault().language.equals("en", ignoreCase = true)) en else es
+        }
     }
 }

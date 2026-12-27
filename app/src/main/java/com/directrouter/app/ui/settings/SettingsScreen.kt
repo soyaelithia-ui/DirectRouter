@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -70,6 +71,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -98,6 +101,7 @@ import com.directrouter.app.host.NetworkInterfaceScanner
 import com.directrouter.app.ui.theme.RouterStatusColors
 import com.directrouter.app.ui.theme.tr
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -236,10 +240,23 @@ fun SettingsScreen(
     onUpdateBindMode: (BindMode) -> Unit = {},
     onUpdateCustomBindIp: (String) -> Boolean = { false },
     onUpdateBindConfig: (BindMode, String) -> Boolean = { _, _ -> false },
+    onSaveNetworkConfig: suspend (port: Int, bindMode: BindMode, customIp: String, shouldRestart: Boolean) -> Boolean = { port, bindMode, customIp, shouldRestart ->
+        val portOk = onUpdateProxyPort(port)
+        val bindOk = onUpdateBindConfig(bindMode, customIp)
+        if (portOk && bindOk) {
+            if (shouldRestart) {
+                onRestartHost()
+            }
+            true
+        } else {
+            false
+        }
+    },
     onGenerateRandomPort: () -> Int = { ValidationUtils.generateRandomPort() },
     onUpdateBlockLocalhostAccess: (Boolean) -> Unit = {},
     onUpdateMaxConnections: (Int) -> Boolean = { false },
     onUpdateProxyAuth: (Boolean, String, String) -> Boolean = { _, _, _ -> false },
+    onUpdateProxyAuthEnabled: (Boolean) -> Unit = {},
     onGenerateProxyAuthPassword: () -> String = { ValidationUtils.generateSecurePassword() },
     onUpdateNotifShowLiveSpeed: (Boolean) -> Unit = {},
     onUpdateNotifPrivacyMode: (Boolean) -> Unit = {},
@@ -253,43 +270,77 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
+    var isSavingNetworkConfig by remember { mutableStateOf(false) }
 
     var portInput by rememberSaveable { mutableStateOf(settings.proxyPort.toString()) }
+    var lastSyncedPort by rememberSaveable { mutableStateOf(settings.proxyPort) }
     var bindModeInput by rememberSaveable { mutableStateOf(settings.bindMode) }
+    var lastSyncedBindMode by rememberSaveable { mutableStateOf(settings.bindMode) }
     var customBindIpInput by rememberSaveable { mutableStateOf(settings.customBindIp) }
+    var lastSyncedCustomBindIp by rememberSaveable { mutableStateOf(settings.customBindIp) }
 
     var proxyAuthEnabledInput by rememberSaveable { mutableStateOf(settings.proxyAuthEnabled) }
+    var lastSyncedProxyAuthEnabled by rememberSaveable { mutableStateOf(settings.proxyAuthEnabled) }
     var proxyAuthUserInput by rememberSaveable { mutableStateOf(settings.proxyAuthUsername) }
+    var lastSyncedProxyAuthUser by rememberSaveable { mutableStateOf(settings.proxyAuthUsername) }
     var proxyAuthPassInput by rememberSaveable { mutableStateOf(settings.proxyAuthPassword) }
+    var lastSyncedProxyAuthPass by rememberSaveable { mutableStateOf(settings.proxyAuthPassword) }
     var showProxyAuthPass by rememberSaveable { mutableStateOf(false) }
 
     var ssidSuffixInput by rememberSaveable { mutableStateOf(settings.ssidSuffix) }
+    var lastSyncedSsidSuffix by rememberSaveable { mutableStateOf(settings.ssidSuffix) }
     var passphraseInput by rememberSaveable { mutableStateOf(settings.passphrase) }
+    var lastSyncedPassphrase by rememberSaveable { mutableStateOf(settings.passphrase) }
     var showPassphrase by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(settings.proxyPort) {
-        portInput = settings.proxyPort.toString()
+        if (settings.proxyPort != lastSyncedPort) {
+            portInput = settings.proxyPort.toString()
+            lastSyncedPort = settings.proxyPort
+        }
     }
     LaunchedEffect(settings.bindMode) {
-        bindModeInput = settings.bindMode
+        if (settings.bindMode != lastSyncedBindMode) {
+            bindModeInput = settings.bindMode
+            lastSyncedBindMode = settings.bindMode
+        }
     }
     LaunchedEffect(settings.customBindIp) {
-        customBindIpInput = settings.customBindIp
+        if (settings.customBindIp != lastSyncedCustomBindIp) {
+            customBindIpInput = settings.customBindIp
+            lastSyncedCustomBindIp = settings.customBindIp
+        }
     }
     LaunchedEffect(settings.proxyAuthEnabled) {
-        proxyAuthEnabledInput = settings.proxyAuthEnabled
+        if (settings.proxyAuthEnabled != lastSyncedProxyAuthEnabled) {
+            proxyAuthEnabledInput = settings.proxyAuthEnabled
+            lastSyncedProxyAuthEnabled = settings.proxyAuthEnabled
+        }
     }
     LaunchedEffect(settings.proxyAuthUsername) {
-        proxyAuthUserInput = settings.proxyAuthUsername
+        if (settings.proxyAuthUsername != lastSyncedProxyAuthUser) {
+            proxyAuthUserInput = settings.proxyAuthUsername
+            lastSyncedProxyAuthUser = settings.proxyAuthUsername
+        }
     }
     LaunchedEffect(settings.proxyAuthPassword) {
-        proxyAuthPassInput = settings.proxyAuthPassword
+        if (settings.proxyAuthPassword != lastSyncedProxyAuthPass) {
+            proxyAuthPassInput = settings.proxyAuthPassword
+            lastSyncedProxyAuthPass = settings.proxyAuthPassword
+        }
     }
     LaunchedEffect(settings.ssidSuffix) {
-        ssidSuffixInput = settings.ssidSuffix
+        if (settings.ssidSuffix != lastSyncedSsidSuffix) {
+            ssidSuffixInput = settings.ssidSuffix
+            lastSyncedSsidSuffix = settings.ssidSuffix
+        }
     }
     LaunchedEffect(settings.passphrase) {
-        passphraseInput = settings.passphrase
+        if (settings.passphrase != lastSyncedPassphrase) {
+            passphraseInput = settings.passphrase
+            lastSyncedPassphrase = settings.passphrase
+        }
     }
 
     var diagnostics by remember { mutableStateOf(inspectDeviceDiagnostics(context)) }
@@ -322,6 +373,56 @@ fun SettingsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (isHostRunning) {
+            item(key = "host_running_notice") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = tr(
+                                "Router activo: los cambios de red, seguridad, Wi-Fi Direct o WakeLock aplican al reiniciar.",
+                                "Router is active: network, security, Wi-Fi Direct, or WakeLock changes apply after restart.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                onRestartHost()
+                                onShowMessage(
+                                    tr("Reiniciando router...", "Restarting router..."),
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = tr("Reiniciar", "Restart"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Apariencia y Tema
         item(key = "appearance_card") {
             SettingsCard(
@@ -426,6 +527,7 @@ fun SettingsScreen(
                             portInput = randomPort.toString()
                             onShowMessage(tr("Puerto aleatorio: $randomPort", "Random port: $randomPort"))
                         },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -446,49 +548,75 @@ fun SettingsScreen(
                                 onShowMessage(tr("Puerto inválido", "Invalid port"))
                             }
                         },
-                        enabled = portValid,
+                        enabled = portValid && !isSavingNetworkConfig,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(tr("Guardar", "Save"))
+                        Text(
+                            text = tr("Guardar", "Save"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 
                 if (isHostRunning) {
                     FilledTonalButton(
                         onClick = {
-                            val port = parsedPort
-                            if (port != null && portValid) {
-                                onUpdateProxyPort(port)
+                            val port = parsedPort ?: return@FilledTonalButton
+                            if (bindModeInput == BindMode.SPECIFIC_IP && !customBindIpValid) {
+                                onShowMessage(
+                                    tr(
+                                        "Introduce una IP IPv4 válida antes de reiniciar.",
+                                        "Enter a valid IPv4 address before restarting.",
+                                    ),
+                                )
+                                return@FilledTonalButton
                             }
-                            if (bindModeInput == BindMode.SPECIFIC_IP) {
-                                if (customBindIpValid) {
-                                    onUpdateBindConfig(BindMode.SPECIFIC_IP, trimmedBindIp)
+                            if (isSavingNetworkConfig) return@FilledTonalButton
+                            isSavingNetworkConfig = true
+                            val effectiveIp = when {
+                                bindModeInput == BindMode.SPECIFIC_IP -> trimmedBindIp
+                                customBindIpValid -> trimmedBindIp
+                                else -> settings.customBindIp
+                            }
+                            coroutineScope.launch {
+                                val saved = try {
+                                    onSaveNetworkConfig(port, bindModeInput, effectiveIp, true)
+                                } finally {
+                                    isSavingNetworkConfig = false
+                                }
+                                if (saved) {
+                                    onShowMessage(
+                                        tr("Aplicando cambios y reiniciando router...", "Applying changes and restarting router..."),
+                                    )
                                 } else {
                                     onShowMessage(
-                                        tr(
-                                            "Introduce una IP IPv4 válida antes de reiniciar.",
-                                            "Enter a valid IPv4 address before restarting.",
-                                        ),
+                                        tr("No se pudo guardar la configuración de red.", "Could not save network configuration."),
                                     )
-                                    return@FilledTonalButton
                                 }
-                            } else {
-                                onUpdateBindMode(bindModeInput)
                             }
-                            onRestartHost()
-                            onShowMessage(
-                                tr("Aplicando cambios y reiniciando router...", "Applying changes and restarting router..."),
-                            )
                         },
-                        enabled = portValid && (bindModeInput != BindMode.SPECIFIC_IP || customBindIpValid),
+                        enabled = !isSavingNetworkConfig && portValid && (bindModeInput != BindMode.SPECIFIC_IP || customBindIpValid),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        if (isSavingNetworkConfig) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
                         Spacer(Modifier.width(8.dp))
-                        Text(tr("Aplicar y reiniciar router", "Apply & Restart Router"))
+                        Text(
+                            text = tr("Aplicar y reiniciar router", "Apply & Restart Router"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 
@@ -534,9 +662,21 @@ fun SettingsScreen(
 
                                     BindMode.SPECIFIC_IP -> {
                                         if (customBindIpValid) {
-                                            onUpdateBindConfig(BindMode.SPECIFIC_IP, trimmedBindIp)
+                                            if (onUpdateBindConfig(BindMode.SPECIFIC_IP, trimmedBindIp)) {
+                                                onShowMessage(
+                                                    tr(
+                                                        "Enlace en IP específica: $trimmedBindIp",
+                                                        "Bind set to specific IP: $trimmedBindIp",
+                                                    ),
+                                                )
+                                            }
                                         } else {
-                                            onUpdateBindMode(BindMode.SPECIFIC_IP)
+                                            onShowMessage(
+                                                tr(
+                                                    "Selecciona una interfaz o introduce una IPv4 válida y pulsa Guardar.",
+                                                    "Select an interface or enter a valid IPv4 address and tap Save.",
+                                                ),
+                                            )
                                         }
                                     }
                                 }
@@ -637,13 +777,14 @@ fun SettingsScreen(
                                 onClick = {
                                     customBindIpInput = iface.ipAddress
                                     bindModeInput = BindMode.SPECIFIC_IP
-                                    onUpdateBindConfig(BindMode.SPECIFIC_IP, iface.ipAddress)
-                                    onShowMessage(
-                                        tr(
-                                            "IP seleccionada: ${iface.ipAddress} (${iface.name})",
-                                            "Selected IP: ${iface.ipAddress} (${iface.name})",
-                                        ),
-                                    )
+                                    if (onUpdateBindConfig(BindMode.SPECIFIC_IP, iface.ipAddress)) {
+                                        onShowMessage(
+                                            tr(
+                                                "IP seleccionada: ${iface.ipAddress} (${iface.name})",
+                                                "Selected IP: ${iface.ipAddress} (${iface.name})",
+                                            ),
+                                        )
+                                    }
                                 },
                                 label = {
                                     Text(
@@ -695,11 +836,17 @@ fun SettingsScreen(
                                         onShowMessage(tr("IPv4 inválida", "Invalid IPv4"))
                                     }
                                 },
-                                enabled = customBindIpValid,
+                                enabled = customBindIpValid && !isSavingNetworkConfig,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.testTag("settings_custom_ip_save_button"),
                             ) {
                                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(tr("Guardar", "Save"))
+                                Text(
+                                    text = tr("Guardar", "Save"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         Text(
@@ -791,19 +938,33 @@ fun SettingsScreen(
                         "Requires credentials for HTTP Basic and SOCKS5 (automatically rejects SOCKS4).",
                     ),
                     checked = proxyAuthEnabledInput,
+                    switchTestTag = "settings_proxy_auth_switch",
                     onCheckedChange = { enabled ->
-                        proxyAuthEnabledInput = enabled
                         if (!enabled) {
-                            onUpdateProxyAuth(false, trimmedProxyAuthUser.ifEmpty { "router" }, trimmedProxyAuthPass)
+                            proxyAuthEnabledInput = false
+                            onUpdateProxyAuthEnabled(false)
                             onShowMessage(tr("Autenticación del proxy desactivada", "Proxy authentication disabled"))
                         } else {
-                            if (proxyAuthUserInput.isBlank()) {
-                                proxyAuthUserInput = "router"
-                            }
-                            if (proxyAuthPassInput.isBlank()) {
-                                val generated = onGenerateProxyAuthPassword()
-                                proxyAuthPassInput = generated
-                                showProxyAuthPass = true
+                            proxyAuthEnabledInput = true
+                            val effectiveUser = if (proxyAuthUserInput.isBlank()) {
+                                "router".also { proxyAuthUserInput = it }
+                            } else {
+                                proxyAuthUserInput
+                            }.trim()
+                            val effectivePass = if (proxyAuthPassInput.isBlank()) {
+                                onGenerateProxyAuthPassword().also {
+                                    proxyAuthPassInput = it
+                                    showProxyAuthPass = true
+                                }
+                            } else {
+                                proxyAuthPassInput
+                            }.trim()
+                            if (ValidationUtils.isValidProxyAuthCredential(effectiveUser) &&
+                                ValidationUtils.isValidProxyAuthCredential(effectivePass)
+                            ) {
+                                if (onUpdateProxyAuth(true, effectiveUser, effectivePass)) {
+                                    onShowMessage(tr("Autenticación del proxy activada", "Proxy authentication enabled"))
+                                }
                             }
                         }
                     },
@@ -897,6 +1058,7 @@ fun SettingsScreen(
                                     showProxyAuthPass = true
                                     onShowMessage(tr("Contraseña segura generada", "Secure password generated"))
                                 },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -917,11 +1079,16 @@ fun SettingsScreen(
                                     }
                                 },
                                 enabled = proxyAuthUserValid && proxyAuthPassValid,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(tr("Guardar", "Save"))
+                                Text(
+                                    text = tr("Guardar", "Save"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -1180,11 +1347,16 @@ fun SettingsScreen(
                             showPassphrase = true
                             onShowMessage(tr("Nueva contraseña generada", "New passphrase generated"))
                         },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(tr("Generar nueva", "Generate new"))
+                        Text(
+                            text = tr("Generar nueva", "Generate new"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
 
                     Button(
@@ -1196,11 +1368,16 @@ fun SettingsScreen(
                             }
                         },
                         enabled = passphraseValid,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(tr("Guardar", "Save"))
+                        Text(
+                            text = tr("Guardar", "Save"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 
@@ -1229,7 +1406,14 @@ fun SettingsScreen(
                                 index = index,
                                 count = bands.size,
                             ),
-                            label = { Text(label) },
+                            icon = {},
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
                         )
                     }
                 }
@@ -1249,7 +1433,25 @@ fun SettingsScreen(
                         "Prevents Android Doze from pausing the proxy when the screen turns off.",
                     ),
                     checked = settings.keepCpuAwake,
-                    onCheckedChange = onUpdateKeepCpuAwake,
+                    switchTestTag = "settings_keep_cpu_awake_switch",
+                    onCheckedChange = { enabled ->
+                        onUpdateKeepCpuAwake(enabled)
+                        val baseMsg = if (enabled) {
+                            tr("WakeLock activado", "WakeLock enabled")
+                        } else {
+                            tr("WakeLock desactivado", "WakeLock disabled")
+                        }
+                        onShowMessage(
+                            if (isHostRunning) {
+                                tr(
+                                    "$baseMsg. Reinicia el router para aplicar.",
+                                    "$baseMsg. Restart the router to apply.",
+                                )
+                            } else {
+                                baseMsg
+                            },
+                        )
+                    },
                 )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1556,6 +1758,7 @@ private fun SettingSwitchRow(
     subtitle: String,
     checked: Boolean,
     enabled: Boolean = true,
+    switchTestTag: String? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val contentAlpha = if (enabled) 1f else 0.5f
@@ -1584,6 +1787,11 @@ private fun SettingSwitchRow(
             checked = checked,
             enabled = enabled,
             onCheckedChange = onCheckedChange,
+            modifier = if (switchTestTag != null) {
+                Modifier.testTag(switchTestTag)
+            } else {
+                Modifier
+            },
         )
     }
 }

@@ -482,6 +482,172 @@ class HybridProxyServerTest {
     }
 
     @Test
+    fun sharedTrafficStatsTracker_survivesListenerRebindAndFailedRebindUntilOwnerStops() = runBlocking {
+        val sharedTracker = TrafficStatsTracker()
+        val ownerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val oldListener = HybridProxyServer(sharedTracker, ownsStatsTracker = false)
+        val replacementListener = HybridProxyServer(sharedTracker, ownsStatsTracker = false)
+        val failedListener = HybridProxyServer(sharedTracker, ownsStatsTracker = false)
+        val echoServer = startTcpEchoServer()
+        try {
+            sharedTracker.start(ownerScope)
+            val initialStartEpoch = sharedTracker.snapshot.value.startedAtEpochMs
+            assertTrue(initialStartEpoch > 0L)
+
+            oldListener.start(
+                port = 0,
+                bindAddress = "127.0.0.1",
+                securityPolicy = ProxySecurityPolicy(blockLoopbackAndSelf = false),
+            )
+            // Send traffic through the old listener.
+            Socket("127.0.0.1", oldListener.boundPort).use { client ->
+                client.soTimeout = 5_000
+                val out = client.getOutputStream()
+                val input = client.getInputStream()
+                val req = "CONNECT 127.0.0.1:${echoServer.port} HTTP/1.1\r\nHost: 127.0.0.1:${echoServer.port}\r\n\r\n"
+                out.write(req.toByteArray(Charsets.ISO_8859_1))
+                out.flush()
+                readHttpHeadersRaw(input)
+                val payload = "before-rebind-payload-0123456789"
+                out.write(payload.toByteArray(Charsets.UTF_8))
+                out.flush()
+                client.shutdownOutput()
+                assertEquals(payload, String(input.readBytes(), Charsets.UTF_8))
+            }
+
+            val bytesUpBeforeRebind = sharedTracker.snapshot.value.bytesUp
+            val bytesDownBeforeRebind = sharedTracker.snapshot.value.bytesDown
+            assertTrue(bytesUpBeforeRebind > 0L)
+            assertTrue(bytesDownBeforeRebind > 0L)
+
+            // Wait slightly so a reset of startedAtEpochMs would be observable.
+            delay(25L)
+
+            // Start replacement with shared tracker, then stop old listener (rebind flow).
+            replacementListener.start(
+                port = 0,
+                bindAddress = "127.0.0.1",
+                securityPolicy = ProxySecurityPolicy(blockLoopbackAndSelf = false),
+            )
+            assertEquals(initialStartEpoch, sharedTracker.snapshot.value.startedAtEpochMs)
+
+            // Failed rebind attempt must also preserve the owner's tracker.
+            val bindFailed = try {
+                failedListener.start(
+                    port = replacementListener.boundPort,
+                    bindAddress = "127.0.0.1",
+                    securityPolicy = ProxySecurityPolicy(blockLoopbackAndSelf = false),
+                )
+                false
+            } catch (_: IOException) {
+                true
+            }
+            assertTrue("Binding a duplicate port must fail", bindFailed)
+            assertFalse(failedListener.isRunning)
+            assertEquals(0, failedListener.boundPort)
+            failedListener.stop()
+
+            oldListener.stop()
+            assertEquals(initialStartEpoch, sharedTracker.snapshot.value.startedAtEpochMs)
+            assertTrue(sharedTracker.snapshot.value.bytesUp >= bytesUpBeforeRebind)
+            assertTrue(sharedTracker.snapshot.value.bytesDown >= bytesDownBeforeRebind)
+
+            // Traffic on the replacement listener must keep accumulating and producing non-zero rates.
+            var sawUpRate = false
+            var sawDownRate = false
+            val deadline = System.currentTimeMillis() + 6_000L
+            while (System.currentTimeMillis() < deadline && !(sawUpRate && sawDownRate)) {
+                Socket("127.0.0.1", replacementListener.boundPort).use { client ->
+                    client.soTimeout = 5_000
+                    val out = client.getOutputStream()
+                    val input = client.getInputStream()
+                    val req = "CONNECT 127.0.0.1:${echoServer.port} HTTP/1.1\r\nHost: 127.0.0.1:${echoServer.port}\r\n\r\n"
+                    out.write(req.toByteArray(Charsets.ISO_8859_1))
+                    out.flush()
+                    readHttpHeadersRaw(input)
+                    val payload = "A".repeat(2_048)
+                    out.write(payload.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                    client.shutdownOutput()
+                    input.readBytes()
+                }
+                delay(150L)
+                val snap = sharedTracker.snapshot.value
+                if (snap.uploadBytesPerSec > 0L) sawUpRate = true
+                if (snap.downloadBytesPerSec > 0L) sawDownRate = true
+            }
+            assertTrue("Tracker upload rate sampling must remain active after rebind", sawUpRate)
+            assertTrue("Tracker download rate sampling must remain active after rebind", sawDownRate)
+            assertEquals(initialStartEpoch, sharedTracker.snapshot.value.startedAtEpochMs)
+            assertTrue(sharedTracker.snapshot.value.bytesUp > bytesUpBeforeRebind)
+            assertTrue(sharedTracker.snapshot.value.bytesDown > bytesDownBeforeRebind)
+
+            // Stopping the replacement listener alone leaves the service-owned tracker alive.
+            replacementListener.stop()
+            assertEquals(initialStartEpoch, sharedTracker.snapshot.value.startedAtEpochMs)
+
+            // Owner stops the tracker on final service teardown.
+            sharedTracker.stop()
+            assertEquals(0L, sharedTracker.snapshot.value.uploadBytesPerSec)
+            assertEquals(0L, sharedTracker.snapshot.value.downloadBytesPerSec)
+            assertEquals(initialStartEpoch, sharedTracker.snapshot.value.startedAtEpochMs)
+        } finally {
+            oldListener.stop()
+            replacementListener.stop()
+            failedListener.stop()
+            sharedTracker.stop()
+            ownerScope.cancel()
+            echoServer.close()
+        }
+    }
+
+    @Test
+    fun plainHttpChunkedNegativeSize_stopsBodyForwardingCleanly() {
+        val capturedBody = AtomicReference<String>("")
+        val requestHandled = CountDownLatch(1)
+        val originServer = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val originThread = thread(isDaemon = true) {
+            try {
+                originServer.accept().use { socket ->
+                    socket.soTimeout = 3_000
+                    val input = socket.getInputStream()
+                    readHttpHeadersRaw(input)
+                    val bodyBytes = runCatching { input.readBytes() }.getOrDefault(ByteArray(0))
+                    capturedBody.set(String(bodyBytes, Charsets.ISO_8859_1))
+                    val reply = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    runCatching {
+                        socket.getOutputStream().write(reply.toByteArray(Charsets.ISO_8859_1))
+                        socket.getOutputStream().flush()
+                    }
+                    requestHandled.countDown()
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        try {
+            Socket("127.0.0.1", proxyServer.boundPort).use { client ->
+                client.soTimeout = 5_000
+                val rawRequest = buildString {
+                    append("POST http://127.0.0.1:${originServer.localPort}/chunked HTTP/1.1\r\n")
+                    append("Host: 127.0.0.1:${originServer.localPort}\r\n")
+                    append("Transfer-Encoding: chunked\r\n\r\n")
+                    append("-5\r\nhello\r\n0\r\n\r\n")
+                }
+                client.getOutputStream().write(rawRequest.toByteArray(Charsets.ISO_8859_1))
+                client.getOutputStream().flush()
+                client.shutdownOutput()
+                client.getInputStream().readBytes()
+            }
+            assertTrue("Origin should complete without hanging", requestHandled.await(5, TimeUnit.SECONDS))
+            assertFalse("Proxy must not forward body after negative chunk size", capturedBody.get().contains("hello"))
+        } finally {
+            originServer.close()
+            originThread.join(1_000)
+        }
+    }
+
+    @Test
     fun pacEndpointServesValidAutoconfigScript() {
         // 1. GET /proxy.pac with explicit Host header
         Socket("127.0.0.1", proxyServer.boundPort).use { client ->

@@ -27,13 +27,17 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -56,6 +60,7 @@ class DirectVpnService : VpnService() {
     private var statsJob: Job? = null
 
     private val stopping = AtomicBoolean(false)
+    private val connectionGeneration = AtomicLong(0L)
     @Volatile
     private var currentSettings: RouterSettings = RouterSettings()
 
@@ -81,13 +86,19 @@ class DirectVpnService : VpnService() {
             }
 
             ACTION_CONNECT, null -> {
-                startForegroundCompat(
+                val state = ClientVpnStateHolder.state.value
+                val notification = if (
+                    state.status == ServiceStatus.RUNNING || state.status == ServiceStatus.STARTING
+                ) {
+                    buildNotificationForState(state, currentSettings)
+                } else {
                     buildNotification(
                         title = "DirectRouter VPN",
-                        text = "Conectando túnel VPN...",
+                        text = tr("Conectando túnel VPN...", "Connecting VPN tunnel..."),
                         settings = currentSettings,
-                    ),
-                )
+                    )
+                }
+                startForegroundCompat(notification)
                 val requestedIp = intent?.getStringExtra(EXTRA_HOST_IP)
                 val requestedPort = intent?.getIntExtra(EXTRA_HOST_PORT, -1) ?: -1
                 val requestedAuthUser = intent?.getStringExtra(EXTRA_AUTH_USERNAME)
@@ -148,6 +159,7 @@ class DirectVpnService : VpnService() {
         }
 
         stopping.set(false)
+        val attemptId = connectionGeneration.incrementAndGet()
         lastRxBytesSample = 0L
         lastTxBytesSample = 0L
         lastStatsSampleMs = 0L
@@ -156,183 +168,247 @@ class DirectVpnService : VpnService() {
 
         connectJob?.cancel()
         connectJob = serviceScope.launch {
-            try {
-                val app = application as DirectRouterApp
-                val savedSettings = app.settingsRepository.getCurrentSettings()
-                currentSettings = savedSettings
-
-                var hostIp = requestedIp?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: savedSettings.clientHostIp.trim().ifEmpty { DEFAULT_HOST_IP }
-                val hostPort = if (requestedPort in 1..65535) {
-                    requestedPort
-                } else {
-                    savedSettings.clientHostPort
-                }
-
-                val authUsername: String
-                val authPassword: String
-                if (requestedAuthPass != null) {
-                    authUsername = requestedAuthUser.orEmpty()
-                    authPassword = requestedAuthPass
-                } else {
-                    authUsername = savedSettings.clientAuthUsername
-                    authPassword = savedSettings.clientAuthPassword
-                }
-
-                val initialWifi = findActiveWifiNetwork()
-                activeWifiNetwork = initialWifi
-                val initialWifiLabel = describeNetwork(initialWifi)
-
-                ClientVpnStateHolder.update {
-                    ClientVpnState(
-                        status = ServiceStatus.STARTING,
-                        hostIp = hostIp,
-                        hostPort = hostPort,
-                        wifiConnected = initialWifi != null,
-                        wifiNetworkLabel = initialWifiLabel,
-                        errorMessage = null,
-                    )
-                }
-                updateNotification(force = true)
-
-                val wifiReadyDeferred = if (initialWifi == null) {
-                    CompletableDeferred<Network?>()
-                } else {
-                    null
-                }
-                registerWifiNetworkCallback(wifiReadyDeferred)
-
-                // Pin outbound sockets from this app (hev-socks5-tunnel) to Wi-Fi Direct
-                // even when Android considers the Wi-Fi Direct network "without internet".
-                if (initialWifi != null) {
-                    bindProcessToWifi(initialWifi)
-                } else if (wifiReadyDeferred != null) {
-                    val discoveredWifi = withTimeoutOrNull(WIFI_DISCOVERY_WAIT_MS) {
-                        wifiReadyDeferred.await()
-                    } ?: findActiveWifiNetwork()
-                    if (discoveredWifi != null) {
-                        activeWifiNetwork = discoveredWifi
-                        bindProcessToWifi(discoveredWifi)
-                        ClientVpnStateHolder.update { current ->
-                            current.copy(
-                                wifiConnected = true,
-                                wifiNetworkLabel = describeNetwork(discoveredWifi),
-                            )
-                        }
+            runVpnStartupAttempt(
+                attemptId = attemptId,
+                currentGeneration = connectionGeneration::get,
+                isStopping = stopping::get,
+                defaultErrorMessage = defaultStartupErrorMessage(),
+                body = { isCurrentAttempt ->
+                    val app = application as DirectRouterApp
+                    val savedSettings = app.settingsRepository.getCurrentSettings()
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentAttempt()) {
+                        throw CancellationException("VPN startup cancelled")
                     }
-                }
+                    currentSettings = savedSettings
 
-                // The configured IP may be stale: native tethering rotates its 192.168.x.0/24
-                // subnet between sessions. Probe the known endpoint and, when it does not
-                // answer, resolve the gateway of the network we just joined.
-                val reachableHost = withContext(Dispatchers.IO) {
-                    RouterEndpointDiscovery.findReachableHost(
-                        candidates = listOf(hostIp),
-                        port = hostPort,
-                        timeoutMs = ENDPOINT_PROBE_TIMEOUT_MS,
-                    ) ?: RouterEndpointDiscovery.findReachableHost(
-                        candidates = RouterEndpointDiscovery.resolveCandidates(
-                            context = this@DirectVpnService,
-                            rememberedIp = hostIp,
-                        ),
-                        port = hostPort,
-                        timeoutMs = ENDPOINT_PROBE_TIMEOUT_MS,
-                    )
-                }
-                if (reachableHost != null && reachableHost.ip != hostIp) {
-                    Log.i(TAG, "Auto-discovered host at ${reachableHost.ip}:$hostPort (was $hostIp)")
-                    hostIp = reachableHost.ip
-                }
+                    var hostIp = requestedIp?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: savedSettings.clientHostIp.trim().ifEmpty { DEFAULT_HOST_IP }
+                    val hostPort = if (requestedPort in 1..65535) {
+                        requestedPort
+                    } else {
+                        savedSettings.clientHostPort
+                    }
 
-                val builder = Builder()
-                    .setSession("DirectRouter VPN")
-                    .setMtu(TUN_MTU)
-                    .addAddress(TUN_IPV4_ADDRESS, 32)
-                    .addRoute("0.0.0.0", 0)
-                    .addAddress(TUN_IPV6_ADDRESS, 128)
-                    .addRoute("::", 0)
-                    .addDnsServer(MAPDNS_ADDRESS)
+                    val authUsername: String
+                    val authPassword: String
+                    if (requestedAuthPass != null) {
+                        authUsername = requestedAuthUser.orEmpty()
+                        authPassword = requestedAuthPass
+                    } else {
+                        authUsername = savedSettings.clientAuthUsername
+                        authPassword = savedSettings.clientAuthPassword
+                    }
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    builder.setMetered(false)
-                }
+                    val initialWifi = findActiveWifiNetwork()
+                    activeWifiNetwork = initialWifi
+                    val initialWifiLabel = describeNetwork(initialWifi)
 
-                // Prevent routing loop: hev-socks5-tunnel runs inside our package.
-                try {
-                    builder.addDisallowedApplication(packageName)
-                } catch (e: PackageManager.NameNotFoundException) {
-                    Log.w(TAG, "Unable to exclude self package from VPN", e)
-                }
+                    ClientVpnStateHolder.update {
+                        ClientVpnState(
+                            status = ServiceStatus.STARTING,
+                            hostIp = hostIp,
+                            hostPort = hostPort,
+                            wifiConnected = initialWifi != null,
+                            wifiNetworkLabel = initialWifiLabel,
+                            errorMessage = null,
+                        )
+                    }
+                    updateNotification(force = true)
 
-                val pfd = builder.establish()
-                if (pfd == null) {
-                    failAndStop("Permiso VPN no concedido o interfaz TUN no disponible.")
-                    return@launch
-                }
-                tunInterface = pfd
+                    val wifiReadyDeferred = if (initialWifi == null) {
+                        CompletableDeferred<Network?>()
+                    } else {
+                        null
+                    }
+                    registerWifiNetworkCallback(wifiReadyDeferred)
 
-                // Do NOT bind underlyingNetworks to an unvalidated Wi-Fi Direct network:
-                // on Android 10-15 that causes ConnectivityService to mark the VPN itself as
-                // unvalidated/no-internet. Passing null lets the VPN stay healthy while
-                // bindProcessToNetwork + addDisallowedApplication keep hev sockets on Wi-Fi.
-                try {
-                    setUnderlyingNetworks(null)
-                } catch (e: Exception) {
-                    Log.w(TAG, "setUnderlyingNetworks(null) failed after establish", e)
-                }
-
-                val configFile = writeHevConfig(
-                    hostIp = hostIp,
-                    hostPort = hostPort,
-                    authUsername = authUsername,
-                    authPassword = authPassword,
-                )
-                val tunFd = pfd.fd
-
-                val startedAt = System.currentTimeMillis()
-                ClientVpnStateHolder.update { current ->
-                    current.copy(
-                        status = ServiceStatus.RUNNING,
-                        hostIp = hostIp,
-                        hostPort = hostPort,
-                        wifiConnected = activeWifiNetwork != null,
-                        wifiNetworkLabel = describeNetwork(activeWifiNetwork),
-                        startedAtEpochMs = startedAt,
-                        errorMessage = null,
-                    )
-                }
-                updateNotification(force = true)
-
-                val worker = Thread(
-                    {
-                        val ok = HevTunnelBridge.start(configFile.absolutePath, tunFd)
-                        if (!ok && !stopping.get()) {
-                            serviceScope.launch {
-                                if (!stopping.get()) {
-                                    failAndStop("No se pudo iniciar el motor nativo hev-socks5-tunnel.")
-                                }
+                    // Pin outbound sockets from this app (hev-socks5-tunnel) to Wi-Fi Direct
+                    // even when Android considers the Wi-Fi Direct network "without internet".
+                    if (initialWifi != null) {
+                        bindProcessToWifi(initialWifi)
+                    } else if (wifiReadyDeferred != null) {
+                        val discoveredWifi = withTimeoutOrNull(WIFI_DISCOVERY_WAIT_MS) {
+                            wifiReadyDeferred.await()
+                        } ?: findActiveWifiNetwork()
+                        currentCoroutineContext().ensureActive()
+                        if (!isCurrentAttempt()) {
+                            throw CancellationException("VPN startup cancelled")
+                        }
+                        if (discoveredWifi != null) {
+                            activeWifiNetwork = discoveredWifi
+                            bindProcessToWifi(discoveredWifi)
+                            ClientVpnStateHolder.update { current ->
+                                current.copy(
+                                    wifiConnected = true,
+                                    wifiNetworkLabel = describeNetwork(discoveredWifi),
+                                )
                             }
                         }
-                    },
-                    "hev-socks5-tunnel",
-                ).apply {
-                    isDaemon = true
-                    start()
-                }
-                tunnelThread = worker
+                    }
 
-                startStatsPolling()
-            } catch (e: Exception) {
-                Log.e(TAG, "Error establishing DirectVpnService", e)
-                failAndStop(e.message ?: "Error al iniciar el túnel VPN.")
-            }
+                    // The configured IP may be stale: native tethering rotates its 192.168.x.0/24
+                    // subnet between sessions. Probe the known endpoint and, when it does not
+                    // answer, resolve the gateway of the network we just joined.
+                    val reachableHost = withContext(Dispatchers.IO) {
+                        RouterEndpointDiscovery.findReachableHost(
+                            candidates = listOf(hostIp),
+                            port = hostPort,
+                            timeoutMs = ENDPOINT_PROBE_TIMEOUT_MS,
+                        ) ?: RouterEndpointDiscovery.findReachableHost(
+                            candidates = RouterEndpointDiscovery.resolveCandidates(
+                                context = this@DirectVpnService,
+                                rememberedIp = hostIp,
+                            ),
+                            port = hostPort,
+                            timeoutMs = ENDPOINT_PROBE_TIMEOUT_MS,
+                        )
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentAttempt()) {
+                        throw CancellationException("VPN startup cancelled")
+                    }
+                    if (reachableHost != null && reachableHost.ip != hostIp) {
+                        Log.i(TAG, "Auto-discovered host at ${reachableHost.ip}:$hostPort (was $hostIp)")
+                        hostIp = reachableHost.ip
+                    }
+
+                    val builder = Builder()
+                        .setSession("DirectRouter VPN")
+                        .setMtu(TUN_MTU)
+                        .addAddress(TUN_IPV4_ADDRESS, 32)
+                        .addRoute("0.0.0.0", 0)
+                        .addAddress(TUN_IPV6_ADDRESS, 128)
+                        .addRoute("::", 0)
+                        .addDnsServer(MAPDNS_ADDRESS)
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        builder.setMetered(false)
+                    }
+
+                    // Prevent routing loop: hev-socks5-tunnel runs inside our package.
+                    try {
+                        builder.addDisallowedApplication(packageName)
+                    } catch (e: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "Unable to exclude self package from VPN", e)
+                    }
+
+                    val pfd = builder.establish()
+                    if (pfd == null) {
+                        if (isCurrentAttempt()) {
+                            failAndStop(
+                                message = tr(
+                                    "Permiso VPN no concedido o interfaz TUN no disponible.",
+                                    "VPN permission not granted or TUN interface unavailable.",
+                                ),
+                                expectedAttemptId = attemptId,
+                            )
+                        }
+                        return@runVpnStartupAttempt
+                    }
+                    if (!isCurrentAttempt() || !currentCoroutineContext().isActive) {
+                        runCatching { pfd.close() }
+                        throw CancellationException("VPN startup cancelled")
+                    }
+                    tunInterface = pfd
+
+                    // Do NOT bind underlyingNetworks to an unvalidated Wi-Fi Direct network:
+                    // on Android 10-15 that causes ConnectivityService to mark the VPN itself as
+                    // unvalidated/no-internet. Passing null lets the VPN stay healthy while
+                    // bindProcessToNetwork + addDisallowedApplication keep hev sockets on Wi-Fi.
+                    try {
+                        setUnderlyingNetworks(null)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "setUnderlyingNetworks(null) failed after establish", e)
+                    }
+
+                    val configFile = writeHevConfig(
+                        hostIp = hostIp,
+                        hostPort = hostPort,
+                        authUsername = authUsername,
+                        authPassword = authPassword,
+                    )
+                    if (!isCurrentAttempt() || !currentCoroutineContext().isActive) {
+                        if (tunInterface === pfd) {
+                            tunInterface = null
+                        }
+                        runCatching { pfd.close() }
+                        throw CancellationException("VPN startup cancelled")
+                    }
+                    val tunFd = pfd.fd
+
+                    val startedAt = System.currentTimeMillis()
+                    ClientVpnStateHolder.update { current ->
+                        current.copy(
+                            status = ServiceStatus.RUNNING,
+                            hostIp = hostIp,
+                            hostPort = hostPort,
+                            wifiConnected = activeWifiNetwork != null,
+                            wifiNetworkLabel = describeNetwork(activeWifiNetwork),
+                            startedAtEpochMs = startedAt,
+                            errorMessage = null,
+                        )
+                    }
+                    updateNotification(force = true)
+
+                    val worker = Thread(
+                        {
+                            val ok = HevTunnelBridge.start(configFile.absolutePath, tunFd)
+                            handleTunnelThreadExit(
+                                startedOk = ok,
+                                isCurrentAttempt = isCurrentAttempt,
+                                onFailedStart = {
+                                    serviceScope.launch {
+                                        if (isCurrentAttempt()) {
+                                            failAndStop(
+                                                message = tr(
+                                                    "No se pudo iniciar el motor nativo hev-socks5-tunnel.",
+                                                    "Could not start the native hev-socks5-tunnel engine.",
+                                                ),
+                                                expectedAttemptId = attemptId,
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                        },
+                        "hev-socks5-tunnel",
+                    ).apply {
+                        isDaemon = true
+                        start()
+                    }
+                    tunnelThread = worker
+
+                    startStatsPolling(attemptId)
+                },
+                onFailure = { message, failedAttemptId ->
+                    Log.e(TAG, "Error establishing DirectVpnService: $message")
+                    failAndStop(message = message, expectedAttemptId = failedAttemptId)
+                },
+            )
         }
     }
 
-    private fun startStatsPolling() {
+    private fun startStatsPolling(attemptId: Long) {
         statsJob?.cancel()
         statsJob = serviceScope.launch {
-            while (isActive && !stopping.get()) {
+            var sawTunnelRunning = false
+            while (isActive && !stopping.get() && connectionGeneration.get() == attemptId) {
+                val tunnelRunningNow = HevTunnelBridge.isRunning()
+                if (tunnelRunningNow) {
+                    sawTunnelRunning = true
+                } else if (
+                    shouldStopAfterTunnelPoll(
+                        sawRunning = sawTunnelRunning,
+                        isRunningNow = false,
+                        isStopping = stopping.get() || connectionGeneration.get() != attemptId,
+                    )
+                ) {
+                    Log.w(TAG, "hev-socks5-tunnel stopped unexpectedly while active")
+                    disconnectAndStop(preserveError = false)
+                    break
+                }
+
                 val now = System.currentTimeMillis()
                 val stats = HevTunnelBridge.getStats()
                 val txPackets = stats.getOrElse(0) { 0L }
@@ -457,6 +533,7 @@ class DirectVpnService : VpnService() {
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                if (stopping.get()) return
                 val caps = cm.getNetworkCapabilities(network)
                 if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
 
@@ -473,6 +550,7 @@ class DirectVpnService : VpnService() {
             }
 
             override fun onLost(network: Network) {
+                if (stopping.get()) return
                 if (activeWifiNetwork != network) return
                 val fallbackWifi = findActiveWifiNetwork()
                 activeWifiNetwork = fallbackWifi
@@ -549,7 +627,13 @@ class DirectVpnService : VpnService() {
         }
     }
 
-    private fun failAndStop(message: String) {
+    private fun failAndStop(
+        message: String,
+        expectedAttemptId: Long? = null,
+    ) {
+        if (expectedAttemptId != null && (stopping.get() || connectionGeneration.get() != expectedAttemptId)) {
+            return
+        }
         Log.e(TAG, "DirectVpnService error: $message")
         ClientVpnStateHolder.update { current ->
             current.copy(
@@ -568,6 +652,7 @@ class DirectVpnService : VpnService() {
 
     private fun teardownVpn(preserveError: Boolean) {
         stopping.set(true)
+        connectionGeneration.incrementAndGet()
         connectJob?.cancel()
         connectJob = null
         statsJob?.cancel()
@@ -605,7 +690,10 @@ class DirectVpnService : VpnService() {
             "DirectRouter VPN",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Estado del túnel VPN Cliente (hev-socks5-tunnel)"
+            description = tr(
+                "Estado del túnel VPN Cliente (hev-socks5-tunnel)",
+                "Client VPN tunnel status (hev-socks5-tunnel)",
+            )
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -640,25 +728,32 @@ class DirectVpnService : VpnService() {
             return
         }
 
-        val settings = currentSettings
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        try {
+            manager.notify(NOTIFICATION_ID, buildNotificationForState(state, currentSettings))
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to update VPN notification", e)
+        }
+    }
+
+    private fun buildNotificationForState(
+        state: ClientVpnState,
+        settings: RouterSettings,
+    ): Notification {
         val title = if (settings.notifPrivacyMode || state.status == ServiceStatus.STARTING) {
             "DirectRouter VPN"
         } else {
             "DirectRouter VPN • ${state.hostIp}:${state.hostPort}"
         }
         val text = when {
-            state.status == ServiceStatus.STARTING -> "Conectando túnel VPN..."
+            state.status == ServiceStatus.STARTING ->
+                tr("Conectando túnel VPN...", "Connecting VPN tunnel...")
             settings.notifShowLiveSpeed ->
                 "↓ ${formatRate(currentRxBytesPerSec)}  ↑ ${formatRate(currentTxBytesPerSec)} • ${formatBytesCompact(state.rxBytes + state.txBytes)}"
-            else -> "Túnel VPN activo"
+            else -> tr("Túnel VPN activo", "VPN tunnel active")
         }
 
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        try {
-            manager.notify(NOTIFICATION_ID, buildNotification(title, text, settings))
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Unable to update VPN notification", e)
-        }
+        return buildNotification(title, text, settings)
     }
 
     private fun buildNotification(
@@ -666,16 +761,8 @@ class DirectVpnService : VpnService() {
         text: String,
         settings: RouterSettings = currentSettings,
     ): Notification {
-        val openIntent = Intent().apply {
-            setClassName(this@DirectVpnService, "com.directrouter.app.MainActivity")
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openPendingIntent = PendingIntent.getActivity(
-            this,
-            10,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val openPendingIntent = createOpenAppPendingIntent()
+        val openAction = openPendingIntent
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_vpn_tunnel)
@@ -683,13 +770,13 @@ class DirectVpnService : VpnService() {
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(openPendingIntent)
+            .setContentIntent(openAction)
 
         if (settings.notifPrivacyMode) {
             val publicVersion = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_vpn_tunnel)
                 .setContentTitle("DirectRouter VPN")
-                .setContentText("Túnel VPN activo")
+                .setContentText(tr("Túnel VPN activo", "VPN tunnel active"))
                 .setOngoing(true)
                 .build()
             builder
@@ -711,12 +798,25 @@ class DirectVpnService : VpnService() {
             )
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                "Desconectar",
+                tr("Desconectar", "Disconnect"),
                 disconnectPendingIntent,
             )
         }
 
         return builder.build()
+    }
+
+    private fun createOpenAppPendingIntent(): PendingIntent {
+        val openIntent = Intent().apply {
+            setClassName(this@DirectVpnService, "com.directrouter.app.MainActivity")
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            this,
+            10,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     private fun formatRate(bytesPerSec: Long): String {
@@ -743,6 +843,52 @@ class DirectVpnService : VpnService() {
 
     companion object {
         private const val TAG = "DirectVpnService"
+        internal const val DEFAULT_STARTUP_ERROR_MESSAGE = "Error al iniciar el túnel VPN."
+
+        internal fun tr(es: String, en: String): String {
+            return if (Locale.getDefault().language.equals("en", ignoreCase = true)) en else es
+        }
+
+        internal fun defaultStartupErrorMessage(): String = tr(
+            DEFAULT_STARTUP_ERROR_MESSAGE,
+            "Failed to start the VPN tunnel.",
+        )
+
+        internal fun handleTunnelThreadExit(
+            startedOk: Boolean,
+            isCurrentAttempt: () -> Boolean,
+            onFailedStart: () -> Unit,
+        ) {
+            if (!startedOk && isCurrentAttempt()) {
+                onFailedStart()
+            }
+        }
+
+        internal fun shouldStopAfterTunnelPoll(
+            sawRunning: Boolean,
+            isRunningNow: Boolean,
+            isStopping: Boolean,
+        ): Boolean = sawRunning && !isRunningNow && !isStopping
+
+        internal suspend fun runVpnStartupAttempt(
+            attemptId: Long,
+            currentGeneration: () -> Long,
+            isStopping: () -> Boolean,
+            defaultErrorMessage: String = defaultStartupErrorMessage(),
+            body: suspend (isCurrentAttempt: () -> Boolean) -> Unit,
+            onFailure: (message: String, attemptId: Long) -> Unit,
+        ) {
+            val isCurrentAttempt = { !isStopping() && currentGeneration() == attemptId }
+            try {
+                body(isCurrentAttempt)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isCurrentAttempt()) {
+                    onFailure(e.message ?: defaultErrorMessage, attemptId)
+                }
+            }
+        }
         private const val CHANNEL_ID = "directrouter_vpn"
         private const val NOTIFICATION_ID = 1002
         private const val NOTIFICATION_THROTTLE_MS = 2000L

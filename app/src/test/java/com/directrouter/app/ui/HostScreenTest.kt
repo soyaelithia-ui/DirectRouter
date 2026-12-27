@@ -1,11 +1,15 @@
 package com.directrouter.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,12 +18,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import com.directrouter.app.data.AppThemeMode
+import com.directrouter.app.data.BindMode
 import com.directrouter.app.data.HostShareMode
 import com.directrouter.app.data.RouterSettings
 import com.directrouter.app.host.HostServiceState
 import com.directrouter.app.host.ServiceStatus
 import com.directrouter.app.proxy.TrafficSnapshot
 import com.directrouter.app.ui.host.HostScreen
+import com.directrouter.app.ui.host.QuickPortAndBindDialogContent
+import com.directrouter.app.ui.host.resolveQuickEditEffectiveIp
 import com.directrouter.app.ui.theme.DirectRouterTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -192,5 +199,183 @@ class HostScreenTest {
         composeRule.onNodeWithText("Mostrar código QR Wi-Fi")
             .performScrollTo()
             .assertIsEnabled()
+    }
+
+    @Test
+    fun modeSelector_switchesBackToWifiDirectAfterStoppingAndRecomposition() {
+        var hostState by mutableStateOf(
+            HostServiceState(
+                status = ServiceStatus.RUNNING,
+                shareMode = HostShareMode.NATIVE_TETHERING,
+            ),
+        )
+        var settings by mutableStateOf(
+            RouterSettings(hostShareMode = HostShareMode.NATIVE_TETHERING),
+        )
+        val selected = mutableListOf<HostShareMode>()
+        val messages = mutableListOf<String>()
+
+        composeRule.setContent {
+            DirectRouterTheme(themeMode = AppThemeMode.LIGHT, dynamicColor = false) {
+                HostScreen(
+                    hostState = hostState,
+                    settings = settings,
+                    onStartRouter = {},
+                    onStopRouter = {},
+                    onSelectShareMode = { mode ->
+                        selected += mode
+                        settings = settings.copy(hostShareMode = mode)
+                    },
+                    onShowMessage = { messages += it },
+                )
+            }
+        }
+
+        // Blocked while running
+        composeRule.onNodeWithText("Wi-Fi Direct").performClick()
+        composeRule.waitForIdle()
+        assertEquals(emptyList<HostShareMode>(), selected)
+        assertEquals(listOf("Apaga el router para cambiar de modo"), messages)
+
+        // Stop router -> recomposition must update the click closure (BUG-13)
+        hostState = HostServiceState(
+            status = ServiceStatus.STOPPED,
+            shareMode = HostShareMode.NATIVE_TETHERING,
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Wi-Fi Direct").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(HostShareMode.WIFI_DIRECT), selected)
+
+        // Switch to Native Tethering and back to Wi-Fi Direct after recompositions
+        composeRule.onNodeWithText("Tethering Nativo").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Wi-Fi Direct").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(
+                HostShareMode.WIFI_DIRECT,
+                HostShareMode.NATIVE_TETHERING,
+                HostShareMode.WIFI_DIRECT,
+            ),
+            selected,
+        )
+    }
+
+    @Test
+    fun runningHost_usesLiveHostStateForSecurityBadgesInsteadOfPendingSettings() {
+        renderHost(
+            state = HostServiceState(
+                status = ServiceStatus.RUNNING,
+                shareMode = HostShareMode.NATIVE_TETHERING,
+                isBoundAllInterfaces = true,
+                isProxyAuthEnabled = true,
+                isAntiSsrfEnabled = false,
+            ),
+            settings = RouterSettings(
+                hostShareMode = HostShareMode.NATIVE_TETHERING,
+                bindMode = BindMode.AUTO_LOCAL,
+                proxyAuthEnabled = false,
+                proxyAuthPassword = "",
+                blockLocalhostAccess = true,
+            ),
+        )
+
+        composeRule.onAllNodesWithText("0.0.0.0 — Todas las interfaces").onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Auth activa").onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Anti-SSRF").fetchSemanticsNodes().let { nodes ->
+            assertEquals(0, nodes.size)
+        }
+    }
+
+    @Test
+    fun wifiDirect_blankPassphrase_disablesPassphraseCopyButton() {
+        renderHost(
+            state = HostServiceState(status = ServiceStatus.STOPPED),
+            settings = RouterSettings(hostShareMode = HostShareMode.WIFI_DIRECT, passphrase = ""),
+        )
+
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Credenciales Wi-Fi Direct y Proxy"))
+        val copyButtons = composeRule.onAllNodesWithContentDescription("Copiar")
+        copyButtons[0].assertIsEnabled()
+        copyButtons[1].assertIsNotEnabled()
+    }
+
+    @Test
+    fun quickEditDialogContent_whenRunning_showsApplyAndRestartAndInvokesCallback() {
+        var applyAndRestartClicks = 0
+        composeRule.setContent {
+            DirectRouterTheme(themeMode = AppThemeMode.LIGHT, dynamicColor = false) {
+                QuickPortAndBindDialogContent(
+                    isRunning = true,
+                    portInput = "8080",
+                    onPortInputChange = {},
+                    bindMode = BindMode.AUTO_LOCAL,
+                    onBindModeChange = {},
+                    customIpInput = "",
+                    onCustomIpInputChange = {},
+                    onApplyAndRestart = { applyAndRestartClicks++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Aplicar y reiniciar")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, applyAndRestartClicks)
+    }
+
+    @Test
+    fun prerequisitesCard_showsOpenAppSettingsFallback() {
+        renderHost(
+            state = HostServiceState(status = ServiceStatus.STOPPED),
+            settings = RouterSettings(hostShareMode = HostShareMode.NATIVE_TETHERING),
+        )
+
+        composeRule.onNode(hasScrollAction())
+            .performScrollToNode(hasText("Abrir ajustes de la app"))
+        composeRule.onNodeWithText("Abrir ajustes de la app").assertIsDisplayed()
+    }
+
+    @Test
+    fun resolveQuickEditEffectiveIp_ignoresStaleInvalidDraftWhenNotSpecificIp() {
+        assertEquals(
+            "",
+            resolveQuickEditEffectiveIp(
+                bindMode = BindMode.AUTO_LOCAL,
+                trimmedIp = "bad-ip",
+                fallbackCustomIp = "",
+            ),
+        )
+        assertEquals(
+            "192.168.43.1",
+            resolveQuickEditEffectiveIp(
+                bindMode = BindMode.ALL_INTERFACES,
+                trimmedIp = "bad-ip",
+                fallbackCustomIp = "192.168.43.1",
+            ),
+        )
+        assertEquals(
+            "192.168.43.5",
+            resolveQuickEditEffectiveIp(
+                bindMode = BindMode.AUTO_LOCAL,
+                trimmedIp = "192.168.43.5",
+                fallbackCustomIp = "",
+            ),
+        )
+        assertEquals(
+            "bad-ip",
+            resolveQuickEditEffectiveIp(
+                bindMode = BindMode.SPECIFIC_IP,
+                trimmedIp = "bad-ip",
+                fallbackCustomIp = "192.168.43.1",
+            ),
+        )
     }
 }
